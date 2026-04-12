@@ -33,7 +33,7 @@ lily-agent ist kostenlos und Open Source (GPL-3.0).
 
 **Online-Install (empfohlen — ein Befehl):**
 ```bash
-curl -fsSL https://raw.githubusercontent.com/smarthomelily/LiA-the-Lily-Agent/main/bootstrap.sh -o /tmp/bootstrap.sh && bash /tmp/bootstrap.sh
+curl -fsSL https://gitlab.com/smarthomelily/lia-the-lily-agent/-/raw/main/bootstrap.sh -o /tmp/bootstrap.sh && bash /tmp/bootstrap.sh
 ```
 
 **Offline-Install (ZIP hochladen):**
