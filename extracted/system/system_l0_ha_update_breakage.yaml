@@ -1,0 +1,213 @@
+# INFO: LIA Muster — HA-Update Breakage Detector
+# INFO: Domain: system
+# INFO: Level: L0 (stateless)
+# INFO: FSM-Standard: v1.1 (Graceful Degradation, Post-Update Health)
+# INFO: Pattern: Nach HA-Update → Automationen pruefen → Breaking Changes melden
+# INFO: Prerequisite: update.home_assistant_core_update
+#
+# Detects after an HA update:
+# Erkennt nach einem HA-Update:
+#   1. Automations that no longer fire after update
+#   1. Automationen die nach Update nicht mehr feuern
+#   2. Integrations that no longer load
+#   2. Integrationen die nicht mehr laden
+#   3. Entities that have disappeared
+#   3. Entities die verschwunden sind
+#   4. YAML errors that only appear after update
+#   4. YAML-Fehler die erst nach Update auftreten
+#
+# Timing: Checks 10min after HA restart if everything still works.
+# Timing: Prueft 10min nach HA-Restart ob alles noch laeuft.
+# Compares with pre-update snapshot.
+# Vergleicht mit Pre-Update Snapshot.
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_text:
+  lia_last_ha_version:
+    name: "Letzte HA Version"
+    max: 20
+
+input_number:
+  lia_pre_update_automation_count:
+    name: "Automationen vor Update"
+    min: 0
+    max: 1000
+    step: 1
+    mode: box
+
+  lia_pre_update_entity_count:
+    name: "Entities vor Update"
+    min: 0
+    max: 10000
+    step: 1
+    mode: box
+
+timer:
+  lia_post_update_check_timer:
+    name: "Post-Update Check Timer"
+    duration: "00:10:00"  # AP-01: Timer statt delay > 60s
+    restore: true
+
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  # ═══════ Pre-update snapshot: Remember counts ═══════
+  # ═══════ Pre-Update Snapshot: Zahlen merken ═══════
+  - id: lia_pre_update_snapshot
+    alias: "LIA — Pre-Update Snapshot"
+    description: "Vor einem HA-Update: aktuelle Zahlen speichern"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: update.home_assistant_core_update
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      # Remember current version
+      # Aktuelle Version merken
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.lia_last_ha_version
+        data:
+          value: "{{ state_attr('update.home_assistant_core_update', 'installed_version') | default('?') }}"
+      # Automation count
+      # Automation-Count
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.lia_pre_update_automation_count
+        data:
+          value: >-
+            {{ states.automation | list | count }}
+      # Entity count
+      # Entity-Count
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.lia_pre_update_entity_count
+        data:
+          value: >-
+            {{ states | list | count }}
+
+  # ═══════ Post-update: Start timer ═══════
+  # ═══════ Post-Update: Timer starten ═══════
+  - id: lia_post_update_start_timer
+    alias: "LIA — Post-Update Timer starten"
+    description: "Nach HA-Restart: 10min Timer starten (AP-01: kein delay > 60s)"
+    mode: single
+    triggers:
+      - trigger: event
+        event_type: homeassistant_started
+    conditions:
+      - condition: template
+        value_template: >-
+          {% set old_ver = states('input_text.lia_last_ha_version') %}
+          {% set new_ver = state_attr('update.home_assistant_core_update',
+                           'installed_version') | default('?', true) %}
+          {{ old_ver != '?' and old_ver != new_ver }}
+    actions:
+      - action: timer.cancel
+        target:
+          entity_id: timer.lia_post_update_check_timer
+      - action: timer.start
+        target:
+          entity_id: timer.lia_post_update_check_timer
+
+  # ═══════ Post-update health check (timer-based) ═══════
+  # ═══════ Post-Update Health Check (Timer-basiert) ═══════
+  - id: lia_post_update_health
+    alias: "LIA — Post-Update Health Check"
+    description: "10min nach HA-Restart: pruefen ob Update Probleme verursacht hat"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: timer.lia_post_update_check_timer
+        from: active
+        to: idle
+    conditions: []
+    actions:
+      - variables:
+          old_version: "{{ states('input_text.lia_last_ha_version') }}"
+          new_version: "{{ state_attr('update.home_assistant_core_update', 'installed_version') | default('?') }}"
+          old_auto_count: "{{ states('input_number.lia_pre_update_automation_count') | int(0) }}"
+          new_auto_count: "{{ states.automation | list | count }}"
+          auto_diff: "{{ new_auto_count - old_auto_count }}"
+          old_entity_count: "{{ states('input_number.lia_pre_update_entity_count') | int(0) }}"
+          new_entity_count: "{{ states | list | count }}"
+          entity_diff: "{{ new_entity_count - old_entity_count }}"
+          # Unavailable automations
+          # Unavailable Automationen
+          unavail_autos: >-
+            {{ states.automation
+              | selectattr('state', 'eq', 'unavailable')
+              | map(attribute='entity_id')
+              | list }}
+      - choose:
+          # Problem detected
+          # Problem erkannt
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ auto_diff | int < -2
+                     or entity_diff | int < -10
+                     or unavail_autos | count > 0 }}
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "⚠️ HA Update: Moegliche Probleme erkannt"
+                  message: >-
+                    Update: {{ old_version }} → {{ new_version }}
+
+                    {% if auto_diff | int < -2 %}
+                    🔴 {{ auto_diff | abs }} Automationen WENIGER als vor dem Update!
+                    (Vorher: {{ old_auto_count }}, Jetzt: {{ new_auto_count }})
+                    → YAML-Fehler oder Breaking Change moeglich.
+                    {% endif %}
+
+                    {% if entity_diff | int < -10 %}
+                    🔴 {{ entity_diff | abs }} Entities WENIGER als vor dem Update!
+                    (Vorher: {{ old_entity_count }}, Jetzt: {{ new_entity_count }})
+                    → Integration nicht geladen oder Geraete nicht erkannt.
+                    {% endif %}
+
+                    {% if unavail_autos | count > 0 %}
+                    🔴 {{ unavail_autos | count }} Automationen unavailable:
+                    {{ unavail_autos | join(', ') }}
+                    → YAML-Syntax pruefen (Breaking Changes in HA {{ new_version }}).
+                    {% endif %}
+
+                    Empfehlung:
+                    1. `lia health --deep` ausfuehren
+                    2. Breaking Changes lesen: ha-release-notes
+                    3. Bei Problemen: `lia review` auf betroffene Automationen
+                  notification_id: lia_post_update_check
+              # OPTIONAL: Mobile Push
+              # - action: notify.mobile_app_andy  # DEPLOY
+              #   data:
+              #     title: "HA Update Problem"
+              #     message: >-
+              #       {{ old_version }} → {{ new_version }}:
+              #       {{ auto_diff | abs }} Automationen weniger,
+              #       {{ entity_diff | abs }} Entities weniger.
+              #       Bitte pruefen.
+        # All OK
+        # Alles OK
+        default:
+          - action: persistent_notification.create
+            data:
+              title: "✅ HA Update erfolgreich"
+              message: >-
+                {{ old_version }} → {{ new_version }}
+
+                Automationen: {{ new_auto_count }} ({{ '+' if auto_diff | int >= 0 else '' }}{{ auto_diff }})
+                Entities: {{ new_entity_count }} ({{ '+' if entity_diff | int >= 0 else '' }}{{ entity_diff }})
+
+                Alles sieht gut aus. ✓
+              notification_id: lia_post_update_check
+      # Save current version as new baseline
+      # Aktuelle Version als neue Baseline speichern
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.lia_last_ha_version
+        data:
+          value: "{{ new_version }}"

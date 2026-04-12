@@ -1,0 +1,30 @@
+# INFO: LIA Muster — Generischer Derivative-Sensor (Aenderungsrate)
+# INFO: Domain: helper
+# INFO: Level: Infrastruktur
+# INFO: Pattern: source_sensor → derivative platform → rate of change per minute
+# INFO: Prerequisite: sensor entity mit numerischem State
+#
+# Derivative measures the rate of change of a sensor value.
+# Use cases: humidity spike (bathroom), temperature drop (window open),
+# power surge (appliance starting), water consumption spike (leak).
+# Derivative misst die Aenderungsgeschwindigkeit eines Sensorwertes.
+# Nutzen: Feuchtigkeitsspitze erkennen (Bad), Temperaturabfall (Fenster),
+# Leistungsanstieg (Geraet startet), Wasserverbrauchsspitze (Leck).
+
+sensor:
+  - platform: derivative
+    name: "Bad Feuchte Aenderung"  # DEPLOY: descriptive name
+    source: sensor.bad_luftfeuchte  # DEPLOY: source sensor entity
+    unit_time: min  # INFO: Aenderung pro Minute
+    time_window:
+      minutes: 5  # DEPLOY: Glaettungsfenster (3-10 min typisch)
+    round: 2
+
+  # DEPLOY: Claude erstellt pro Bedarf weitere Derivative-Sensoren:
+  # - platform: derivative
+  #   name: "Keller Temperatur Trend"
+  #   source: sensor.keller_temperatur
+  #   unit_time: h  # Aenderung pro Stunde
+  #   time_window:
+  #     minutes: 30
+  #   round: 1

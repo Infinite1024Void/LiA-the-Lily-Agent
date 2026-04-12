@@ -1,0 +1,67 @@
+# INFO: LIA Muster — Waermepumpen-Effizienz Monitor
+# INFO: Domain: helper / heizung / energie
+# INFO: Level: Infrastruktur
+# INFO: CG-Review: "Ein COP den du nicht messen kannst ist eine Lüge im Dashboard"
+# INFO: Prerequisite: sensor.energy (WP Strom), helper_heating_degree_days
+#
+# Does NOT measure COP (needs heat meter most heat pumps don't have).
+# Measures instead: kWh per heating degree day (HDD) = weather-normalized efficiency.
+#
+# If value RISES: heat pump gets less efficient (maintenance? flow temp too high?)
+# If value DROPS: heat pump gets more efficient (better settings? milder weather normalizes out)
+# Misst NICHT den COP (braucht Waermesensor den die meisten WP nicht haben).
+# Misst stattdessen: kWh pro Heizgradtag (HDD) = wetternormierte Effizienz.
+#
+# Wenn der Wert STEIGT: WP wird ineffizienter (Wartung? Vorlauftemp zu hoch?)
+# Wenn der Wert SINKT: WP wird effizienter (bessere Einstellung? Milderes Wetter normiert raus)
+
+template:
+  - sensor:
+      - name: "WP Effizienz (kWh/HDD)"
+        unique_id: lia_wp_efficiency_kwh_hdd
+        unit_of_measurement: "kWh/HDD"
+        icon: mdi:heat-pump-outline
+        state_class: measurement
+        state: >-
+          {% set energy_raw = states('sensor.wp_stromverbrauch_heute') %}
+          {% set hdd_raw = states('sensor.heizgradtage_heute') %}
+          {# DEPLOY: WP Stromverbrauch Sensor (utility_meter daily) + HDD Sensor #}
+          {% if energy_raw in ['unavailable', 'unknown'] or hdd_raw in ['unavailable', 'unknown'] %}
+            unavailable
+          {% else %}
+            {% set energy_today = energy_raw | float(none) %}
+            {% set hdd_today = hdd_raw | float(none) %}
+            {% if energy_today is none or hdd_today is none %}
+              unavailable
+            {% elif hdd_today <= 0.5 %}
+              unknown
+              {# INFO: Kein Heizbedarf (warm genug) — Effizienzwert nicht sinnvoll #}
+            {% else %}
+              {{ (energy_today / hdd_today) | round(2) }}
+            {% endif %}
+          {% endif %}
+        attributes:
+          energy_kwh: >-
+            {% set v = states('sensor.wp_stromverbrauch_heute') %}
+            {{ v if v not in ['unavailable', 'unknown'] else 'unavailable' }}
+          hdd: >-
+            {% set v = states('sensor.heizgradtage_heute') %}
+            {{ v if v not in ['unavailable', 'unknown'] else 'unavailable' }}
+          outdoor_temp: >-
+            {% set v = states('sensor.aussen_temperatur') %}
+            {{ v if v not in ['unavailable', 'unknown'] else 'unavailable' }}
+          interpretation: >-
+            {% set eff = this.state | float(0) %}
+            {% if eff == 0 %}Kein Heizbedarf
+            {% elif eff < 0.5 %}Sehr effizient
+            {% elif eff < 1.0 %}Normal
+            {% elif eff < 1.5 %}Erhoehter Verbrauch — pruefen
+            {% else %}Ineffizient — Wartung empfohlen{% endif %}
+          # INFO: Typical values:
+          # Well-insulated house + HP: 0.3-0.6 kWh/HDD
+          # Old building + HP: 0.8-1.5 kWh/HDD
+          # Old building + gas: 1.5-3.0 kWh/HDD
+          # INFO: Typische Werte:
+          # Gut gedaemmtes Haus + WP: 0.3-0.6 kWh/HDD
+          # Altbau + WP: 0.8-1.5 kWh/HDD
+          # Altbau + Gas: 1.5-3.0 kWh/HDD

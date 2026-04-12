@@ -1,0 +1,258 @@
+# INFO: LIA Muster — Multi-Sensor Bayesian Occupancy
+# INFO: Domain: anwesenheit
+# INFO: Level: L1 (Template-Sensor + Automation)
+# INFO: Pattern: Motion + Tuer + Medien + Licht → gewichtete Occupancy
+# INFO: Prerequisite: binary_sensor motion, binary_sensor door (optional), media_player (optional)
+# INFO: Community-Equivalent: Wasp-in-a-Box (K.5 im FSM Standard) — erweitert
+#
+# Idea: Simple motion timers are unreliable.
+# Idee: Einfache Motion-Timer sind unzuverlaessig.
+# Bayesian approach: Combine multiple sensors with weighting.
+# Bayesian-Ansatz: Mehrere Sensoren mit Gewichtung kombinieren.
+# Result: More robust occupancy that doesn't flip on every sensor timeout.
+# Ergebnis: Robustere Raumbelegung die nicht bei jedem Sensor-Timeout flippt.
+#
+# Sensors and weights:
+# Sensoren und Gewichte:
+# - Motion:        0.4 (primary, but short dead time)
+# - Motion:        0.4 (primaer, aber kurze Totzeit)
+# - Door:          0.1 (door open = someone comes/goes)
+# - Tuer:          0.1 (Tuer auf = jemand kommt/geht)
+# - Media active:  0.3 (TV/music = someone present)
+# - Medien aktiv:  0.3 (TV/Musik = jemand da)
+# - Light on:      0.2 (light on = probably someone present)
+# - Licht an:      0.2 (Licht an = wahrscheinlich jemand da)
+#
+# Threshold: score >= 0.5 → occupied
+# Schwelle: score >= 0.5 → occupied
+# DEPLOY: Gewichte und Schwelle an Raum anpassen
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_select:
+  lia_04_wz_occupancy_state:  # DEPLOY: lia_XX_RAUM_occupancy_state
+    name: "Wohnzimmer Belegung Status"
+    options:
+      - empty
+      - occupied
+      - maybe_occupied
+
+timer:
+  lia_04_wz_occupancy_cooldown:  # DEPLOY: lia_XX_RAUM_occupancy_cooldown
+    name: "Wohnzimmer Occupancy Cooldown"
+    duration: "00:05:00"  # DEPLOY: wie lange nach letztem Signal noch "occupied"
+    restore: true
+
+  lia_04_wz_occupancy_maybe:  # DEPLOY: lia_XX_RAUM_occupancy_maybe
+    name: "Wohnzimmer Maybe-Occupied Timer"
+    duration: "00:10:00"  # DEPLOY: maybe → empty Timeout
+    restore: true
+
+# ── Template Sensor: Weighted Occupancy Score ───────────────────────
+# ── Template Sensor: Gewichteter Occupancy Score ────────────────────
+template:
+  - sensor:
+      - name: "Wohnzimmer Occupancy Score"  # DEPLOY: Raumname
+        unique_id: lia_04_wz_occupancy_score  # DEPLOY: lia_XX_RAUM_occupancy_score
+        state: >-
+          {% set motion = 0.4 if is_state('binary_sensor.wz_bewegung', 'on') else 0 %}
+          {% set door = 0.1 if is_state('binary_sensor.wz_tuer', 'on') else 0 %}
+          {% set media = 0.3 if is_state('media_player.wohnzimmer_tv', 'playing') else 0 %}
+          {% set light = 0.2 if is_state('light.wohnzimmer_decke', 'on') else 0 %}
+          {{ (motion + door + media + light) | round(2) }}
+          {# DEPLOY: entity_ids und Gewichte anpassen #}
+        unit_of_measurement: ""
+        icon: mdi:account-question
+        attributes:
+          motion_active: "{{ is_state('binary_sensor.wz_bewegung', 'on') }}"
+          door_active: "{{ is_state('binary_sensor.wz_tuer', 'on') }}"
+          media_active: "{{ is_state('media_player.wohnzimmer_tv', 'playing') }}"
+          light_active: "{{ is_state('light.wohnzimmer_decke', 'on') }}"
+
+  - binary_sensor:
+      - name: "Wohnzimmer Belegt"  # DEPLOY: Raumname
+        unique_id: lia_04_wz_occupancy_binary  # DEPLOY
+        state: >-
+          {{ states('sensor.wohnzimmer_occupancy_score') | float(0) >= 0.5
+             or is_state('input_select.lia_04_wz_occupancy_state', 'occupied')
+             or is_state('input_select.lia_04_wz_occupancy_state', 'maybe_occupied') }}
+          {# DEPLOY: Schwelle anpassen, entity_id matchen #}
+        device_class: occupancy
+        icon: mdi:account-check
+
+# ── Automation: Occupancy FSM ───────────────────────────────────────
+automation:
+  - id: lia_04_wz_occupancy_fsm  # DEPLOY: lia_XX_RAUM_occupancy_fsm
+    alias: "04 Wohnzimmer — Belegung FSM"
+    description: "Multi-Sensor Bayesian Occupancy Detection"
+    mode: queued
+    max: 10
+    triggers:
+      # Motion
+      - trigger: state
+        entity_id: binary_sensor.wz_bewegung  # DEPLOY: motion sensor
+        not_from: [unavailable, unknown]
+        id: motion_change
+      # Door
+      # Tuer
+      - trigger: state
+        entity_id: binary_sensor.wz_tuer  # DEPLOY: door sensor (oder entfernen)
+        not_from: [unavailable, unknown]
+        id: door_change
+      # Media
+      # Medien
+      - trigger: state
+        entity_id: media_player.wohnzimmer_tv  # DEPLOY: media player (oder entfernen)
+        not_from: [unavailable, unknown]
+        id: media_change
+      # Light
+      # Licht
+      - trigger: state
+        entity_id: light.wohnzimmer_decke  # DEPLOY: light entity (oder entfernen)
+        not_from: [unavailable, unknown]
+        id: light_change
+      # Cooldown expired
+      # Cooldown abgelaufen
+      - trigger: state
+        entity_id: timer.lia_04_wz_occupancy_cooldown  # DEPLOY: match timer
+        from: active
+        to: idle
+        not_from: [unavailable, unknown]
+        id: cooldown_expired
+      # Maybe expired
+      # Maybe abgelaufen
+      - trigger: state
+        entity_id: timer.lia_04_wz_occupancy_maybe  # DEPLOY: match timer
+        from: active
+        to: idle
+        not_from: [unavailable, unknown]
+        id: maybe_expired
+      # HA-Restart
+      - trigger: homeassistant
+        event: start
+        id: ha_restart
+    conditions: []
+    actions:
+      - variables:
+          state: "{{ states('input_select.lia_04_wz_occupancy_state') }}"
+          score: "{{ states('sensor.wohnzimmer_occupancy_score') | float(0) }}"
+          threshold: 0.5  # DEPLOY: Schwelle fuer occupied
+          # DEPLOY: match entity names
+      - choose:
+          # ── HA-Restart → Reconciliation ────────────────────
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              - delay:
+                  seconds: 15  # INFO: Warte auf Sensor-Init
+              - variables:
+                  # Check timer states: were active before restart?
+                  # Timer-States pruefen: waren vor Restart aktiv?
+                  cooldown_active: "{{ is_state('timer.lia_04_wz_occupancy_cooldown', 'active') }}"
+                  maybe_active: "{{ is_state('timer.lia_04_wz_occupancy_maybe', 'active') }}"
+                  r_score: "{{ states('sensor.wohnzimmer_occupancy_score') | float(0) }}"
+              - choose:
+                  # Score high → occupied
+                  # Score hoch → occupied
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ r_score >= 0.5 }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_04_wz_occupancy_state
+                        data:
+                          option: occupied
+                  # Cooldown timer running → was occupied, stays occupied
+                  # Cooldown Timer laeuft → war occupied, bleibt occupied
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ cooldown_active }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_04_wz_occupancy_state
+                        data:
+                          option: occupied
+                  # Maybe timer running → maybe_occupied
+                  # Maybe Timer laeuft → maybe_occupied
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ maybe_active }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_04_wz_occupancy_state
+                        data:
+                          option: maybe_occupied
+                default:
+                  - action: input_select.select_option
+                    target:
+                      entity_id: input_select.lia_04_wz_occupancy_state
+                    data:
+                      option: empty
+
+          # ── Score >= threshold → OCCUPIED ───────────────────
+          - conditions:
+              - condition: template
+                value_template: "{{ score >= threshold and state != 'occupied' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_occupancy_state
+                data:
+                  option: occupied
+              # Reset cooldown timer
+              # Cooldown-Timer zuruecksetzen
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_04_wz_occupancy_cooldown
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_04_wz_occupancy_maybe
+
+          # ── Score < threshold + was OCCUPIED → start cooldown
+          - conditions:
+              - condition: template
+                value_template: "{{ score < threshold and state == 'occupied' }}"
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_04_wz_occupancy_cooldown
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_04_wz_occupancy_cooldown
+
+          # ── Cooldown expired → MAYBE_OCCUPIED ──────────────
+          # ── Cooldown abgelaufen → MAYBE_OCCUPIED ───────────
+          - conditions:
+              - condition: trigger
+                id: cooldown_expired
+              - condition: template
+                value_template: "{{ state == 'occupied' and score < threshold }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_occupancy_state
+                data:
+                  option: maybe_occupied
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_04_wz_occupancy_maybe
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_04_wz_occupancy_maybe
+
+          # ── Maybe expired → EMPTY ──────────────────────────
+          # ── Maybe abgelaufen → EMPTY ───────────────────────
+          - conditions:
+              - condition: trigger
+                id: maybe_expired
+              - condition: template
+                value_template: "{{ state == 'maybe_occupied' and score < threshold }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_occupancy_state
+                data:
+                  option: empty

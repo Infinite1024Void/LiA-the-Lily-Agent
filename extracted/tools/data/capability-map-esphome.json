@@ -1,0 +1,104 @@
+{
+  "platform": "esphome",
+  "version": "auto",
+  "note": "ESPHome-Geräte sind hochgradig konfigurierbar — diese Map deckt die häufigsten Patterns ab",
+  "devices": {
+    "esphome_presence_ld2410": {
+      "model": "ESP32 + HLK-LD2410 mmWave",
+      "manufacturer": "DIY/ESPHome",
+      "category": "presence_sensor",
+      "features": ["presence", "motion", "distance", "energy_still", "energy_move"],
+      "battery": false,
+      "deadtime_s": 0,
+      "anti_patterns": ["OTA-/API-Timeout kann Sensor kurz unavailable machen"]
+    },
+    "esphome_presence_ld2450": {
+      "model": "ESP32 + HLK-LD2450 mmWave (Multi-Target)",
+      "manufacturer": "DIY/ESPHome",
+      "category": "presence_sensor",
+      "features": ["presence", "motion", "multi_target", "distance", "angle"],
+      "battery": false,
+      "deadtime_s": 0,
+      "anti_patterns": []
+    },
+    "apollo_msr2": {
+      "model": "Apollo MSR-2 (ESP32 + mmWave + BME280)",
+      "manufacturer": "Apollo Automation",
+      "category": "presence_sensor",
+      "features": ["presence", "motion", "temperature", "humidity", "illuminance", "co2"],
+      "battery": false,
+      "deadtime_s": 0,
+      "anti_patterns": []
+    },
+    "esphome_bme280": {
+      "model": "ESP32/ESP8266 + BME280",
+      "manufacturer": "DIY/ESPHome",
+      "category": "temperature_humidity_sensor",
+      "features": ["temperature", "humidity", "pressure"],
+      "battery": false,
+      "anti_patterns": ["BME280: bekannte Selbsterwärmung +1-2°C — offset kalibrieren"]
+    },
+    "esphome_sht4x": {
+      "model": "ESP32 + SHT4x (SHT40/SHT41/SHT45)",
+      "manufacturer": "DIY/ESPHome",
+      "category": "temperature_humidity_sensor",
+      "features": ["temperature", "humidity"],
+      "battery": false,
+      "anti_patterns": ["SHT4x: genauer als BME280, weniger Selbsterwärmung"]
+    },
+    "esphome_ds18b20": {
+      "model": "ESP32 + DS18B20 (1-Wire)",
+      "manufacturer": "DIY/ESPHome",
+      "category": "temperature_sensor",
+      "features": ["temperature"],
+      "battery": false,
+      "anti_patterns": ["Mehrere Sensoren auf einem Bus möglich — address: nötig"]
+    },
+    "esphome_pzem004t": {
+      "model": "ESP32 + PZEM-004T V3",
+      "manufacturer": "DIY/ESPHome",
+      "category": "energy_meter",
+      "features": ["voltage", "current", "power", "energy", "frequency", "power_factor"],
+      "battery": false,
+      "anti_patterns": ["AP-E01: state_class muss im ESPHome YAML gesetzt werden"]
+    },
+    "esphome_pulse_meter": {
+      "model": "ESP32 + Pulse Meter (S0/Ferraris)",
+      "manufacturer": "DIY/ESPHome",
+      "category": "energy_meter",
+      "features": ["power", "energy_total"],
+      "battery": false,
+      "anti_patterns": ["total_increasing: Wert darf nach Reboot nicht auf 0 fallen"]
+    },
+    "esphome_ble_proxy": {
+      "model": "ESP32 BLE Proxy",
+      "manufacturer": "DIY/ESPHome",
+      "category": "ble_proxy",
+      "features": ["ble_tracking", "room_presence"],
+      "battery": false,
+      "anti_patterns": []
+    },
+    "esphome_soil_moisture": {
+      "model": "ESP32 + Capacitive Soil Moisture",
+      "manufacturer": "DIY/ESPHome",
+      "category": "soil_sensor",
+      "features": ["soil_moisture", "temperature"],
+      "battery": false,
+      "anti_patterns": ["Kapazitiver Sensor: Kalibrierung nötig (0%=Luft, 100%=Wasser)"]
+    }
+  },
+  "room_patterns": {
+    "ventilation_dewpoint_esphome": {
+      "requires": ["temperature_humidity_sensor"],
+      "suggestion": "Taupunkt-basierte Lüftungssteuerung mit ESPHome-Sensoren",
+      "levels": ["L0"],
+      "template": "ventilation/ventilation_l0_basement_dewpoint.yaml"
+    },
+    "presence_mmwave_esphome": {
+      "requires_any": ["presence_sensor"],
+      "suggestion": "Präsenz-basierte Beleuchtung mit ESPHome mmWave",
+      "levels": ["L0", "L2", "L3"],
+      "template": "l0/l0_motion_light.yaml"
+    }
+  }
+}

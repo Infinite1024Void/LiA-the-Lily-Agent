@@ -1,0 +1,143 @@
+# INFO: LIA Muster — Raum-Belegung (Wasp-in-a-Box)
+# INFO: Domain: anwesenheit
+# INFO: Level: L0
+# INFO: Community-Equivalent: Occupancy Blueprint (AlexanderBabel, 57k Views)
+# INFO: Pattern: Door + Motion → Occupied until door opens again with no motion
+# INFO: Prerequisite: binary_sensor door + binary_sensor motion
+#
+# "Wasp in a box" principle:
+# "Wespe im Glas" Prinzip:
+# - Door open + motion = someone entered → occupied
+# - Tuer auf + Bewegung = jemand rein → besetzt
+# - Door closed + no more motion = irrelevant, stays occupied
+# - Tuer zu + keine Bewegung mehr = irrelevant, bleibt besetzt
+# - Door open + NO new motion = person left → free
+# - Tuer auf + KEINE neue Bewegung = Person raus → frei
+#
+# Solves the main problem with motion sensors:
+# Loest das Hauptproblem von Motion-Sensoren:
+# A person sitting quietly is not detected as "away".
+# Ruhig sitzende Person wird nicht als "weg" erkannt.
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_boolean:
+  lia_05_bad_occupied:  # DEPLOY: lia_XX_RAUM_occupied
+    name: "Bad besetzt"  # DEPLOY: room name
+    icon: mdi:account-check
+
+input_datetime:
+  lia_05_bad_last_motion:  # DEPLOY: lia_XX_RAUM_last_motion
+    name: "Bad letzte Bewegung"
+    has_date: true
+    has_time: true
+
+# ── Automation ───────────────────────────────────────────────────────
+automation:
+  - id: lia_05_bad_occupancy  # DEPLOY: lia_XX_RAUM_occupancy
+    alias: "05 Bad — Raumbelegung"
+    description: "Wasp-in-a-Box Belegungserkennung"
+    mode: queued
+    max: 10
+    triggers:
+      # Motion detected
+      # Bewegung erkannt
+      - trigger: state
+        entity_id: binary_sensor.bad_bewegung  # DEPLOY: motion sensor
+        to: "on"
+        id: motion_on
+        not_from:
+          - unavailable
+          - unknown
+      # Motion ends
+      # Bewegung endet
+      - trigger: state
+        entity_id: binary_sensor.bad_bewegung  # DEPLOY: motion sensor
+        to: "off"
+        id: motion_off
+        for:
+          minutes: 3  # DEPLOY: no-motion timeout
+        not_from:
+          - unavailable
+          - unknown
+      # Door opens
+      # Tuer oeffnet
+      - trigger: state
+        entity_id: binary_sensor.bad_tuer  # DEPLOY: door sensor
+        to: "on"
+        id: door_open
+        not_from:
+          - unavailable
+          - unknown
+      # Door closes
+      # Tuer schliesst
+      - trigger: state
+        entity_id: binary_sensor.bad_tuer  # DEPLOY: door sensor
+        to: "off"
+        id: door_close
+        not_from:
+          - unavailable
+          - unknown
+      # Door left open (left room without closing)
+      # Tuer lange offen (Raum verlassen ohne Schliessen)
+      - trigger: state
+        entity_id: binary_sensor.bad_tuer  # DEPLOY: door sensor
+        to: "on"
+        for:
+          minutes: 10  # DEPLOY: door-left-open timeout
+        id: door_left_open
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - choose:
+          # ── Motion → room occupied ────────────────────
+          # ── Bewegung → Raum besetzt ───────────────────
+          - conditions:
+              - condition: trigger
+                id: motion_on
+            sequence:
+              - action: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.lia_05_bad_last_motion  # DEPLOY
+                data:
+                  datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.lia_05_bad_occupied  # DEPLOY
+
+          # ── No motion + door was open → room free ──
+          # ── Keine Bewegung + Tuer war offen → Raum frei ──
+          - conditions:
+              - condition: trigger
+                id: motion_off
+              - condition: template
+                value_template: >-
+                  {% set door_state = states.binary_sensor.bad_tuer %}
+                  {% set door_last = door_state.last_changed if door_state else none %}
+                  {% set motion_last = states('input_datetime.lia_05_bad_last_motion') %}
+                  {# DEPLOY: door sensor + last_motion helper #}
+                  {% if door_last and motion_last not in ['unknown', 'unavailable', ''] %}
+                    {{ as_timestamp(door_last) > as_timestamp(motion_last) }}
+                  {% else %}
+                    false
+                  {% endif %}
+                  {# Door was open AFTER the last motion → person is out #}
+                  {# Tuer war NACH der letzten Bewegung offen → Person ist raus #}
+            sequence:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.lia_05_bad_occupied  # DEPLOY
+
+          # ── Door left open + no motion → room free ──
+          # ── Tuer lange offen + keine Bewegung → Raum frei ──
+          - conditions:
+              - condition: trigger
+                id: door_left_open
+              - condition: state
+                entity_id: binary_sensor.bad_bewegung  # DEPLOY: motion
+                state: "off"
+            sequence:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.lia_05_bad_occupied  # DEPLOY

@@ -1,0 +1,62 @@
+# ============================================================
+# Heating Template-Sensor — Fenstererkennung per Temperaturabfall
+# lily-agent | SmarthomeLily | GPL v3
+#
+# PLATZHALTER:
+#   XX_RAUM          → z.B. wohnzimmer
+#   TEMP_ENTITY      → sensor.XX_raum_temperatur
+#   GRADIENT_THRESH  → Schwelle in °C/5min (Default: -0.5)
+#
+# ACHTUNG: Schaetzung, kein Ersatz fuer echten Fensterkontakt.
+# Fehlalarme bei: Lueftungsanlage, Sonnenweggang, Tuer zu kaltem Raum.
+#
+# DEPLOY:
+#   1. Package → packages/ (configuration.yaml include)
+#   2. ha core restart
+# ============================================================
+
+template:
+  - binary_sensor:
+      - name: "XX_RAUM Fenster offen (geschaetzt)"
+        unique_id: tpl_XX_RAUM_window_open_estimate
+        device_class: window
+        delay_on: "00:01:00"
+        delay_off: "00:03:00"
+        state: >-
+          {% set current = states('TEMP_ENTITY') | float(99) %}
+          {% set prev = states('input_number.heating_XX_RAUM_temp_5min_ago') | float(99) %}
+          {{ (current - prev) < GRADIENT_THRESH and current < 99 }}
+
+  - sensor:
+      - name: "XX_RAUM Temp 5min Trend"
+        unique_id: tpl_XX_RAUM_temp_trend
+        unit_of_measurement: "°C/5min"
+        state: >-
+          {% set current = states('TEMP_ENTITY') | float(0) %}
+          {% set prev = states('input_number.heating_XX_RAUM_temp_5min_ago') | float(0) %}
+          {{ (current - prev) | round(2) }}
+
+# Hilfs-Helper: speichert Temperatur alle 5 Min
+# Automation dazu:
+#
+# - alias: "XX_RAUM Temp-Historie 5min"
+#   id: heating_XX_RAUM_temp_history
+#   mode: single
+#   trigger:
+#     - trigger: time_pattern
+#       minutes: "/5"
+#   action:
+#     - action: input_number.set_value
+#       target:
+#         entity_id: input_number.heating_XX_RAUM_temp_5min_ago
+#       data:
+#         value: "{{ states('TEMP_ENTITY') | float(0) }}"
+
+input_number:
+  heating_XX_RAUM_temp_5min_ago:
+    name: "XX_RAUM Temp vor 5 Min"
+    min: -10
+    max: 50
+    step: 0.01
+    unit_of_measurement: "°C"
+    mode: box

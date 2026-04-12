@@ -1,0 +1,103 @@
+# INFO: LIA Muster — Actionable Notification (Buttons in Push)
+# INFO: Domain: notification
+# INFO: Level: L0
+# INFO: Community-Equivalent: Actionable Notifications (vorion, 145k Views)
+# INFO: Pattern: Event → Notification mit Buttons → Button-Press → Action
+# INFO: Prerequisite: mobile_app mit Companion App (iOS oder Android)
+#
+# Generic pattern for any kind of decision notification.
+# Generisches Pattern fuer jede Art von Entscheidungs-Notification.
+# Claude adapts triggers, buttons and actions to the specific use case.
+# Claude passt Trigger, Buttons und Actions an den konkreten Use Case an.
+
+automation:
+  - id: lia_actionable_notify_example  # DEPLOY: lia_XX_USECASE_notify
+    alias: "Actionable Notification — Beispiel"  # DEPLOY: use case
+    description: "Sendet Notification mit Aktions-Buttons"
+    mode: single
+    triggers:
+      # DEPLOY: Claude ersetzt durch den tatsaechlichen Trigger
+      - trigger: state
+        entity_id: binary_sensor.flur_bewegung  # DEPLOY: trigger entity
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      # 1. Send notification with buttons
+      # 1. Notification mit Buttons senden
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "Bewegung erkannt"  # DEPLOY: title
+          message: >-
+            {{ trigger.to_state.attributes.friendly_name }}
+            um {{ now().strftime('%H:%M') }}
+          data:
+            # iOS + Android: actions key ist identisch auf beiden Plattformen
+            actions:
+              - action: "LIA_ACTION_1"  # DEPLOY: action ID
+                title: "Licht an"      # DEPLOY: button 1 label
+              - action: "LIA_ACTION_2"
+                title: "Ignorieren"    # DEPLOY: button 2 label
+              - action: "LIA_ACTION_3"
+                title: "Alarm!"        # DEPLOY: button 3 label (optional)
+            # Android: High Priority
+            priority: high
+            ttl: 0
+
+      # 2. Wait for button press (max 10 min)
+      # 2. Auf Button-Press warten (max 10 Min)
+      # INFO: wait_for_trigger (10min Timeout) ueberlebt HA-Restart NICHT (D-10).
+      # Fuer L0-Notifications ist das akzeptabel — der Trigger feuert bei Bedarf erneut.
+      - wait_for_trigger:
+          - trigger: event
+            event_type: mobile_app_notification_action
+            event_data:
+              action: "LIA_ACTION_1"
+          - trigger: event
+            event_type: mobile_app_notification_action
+            event_data:
+              action: "LIA_ACTION_2"
+          - trigger: event
+            event_type: mobile_app_notification_action
+            event_data:
+              action: "LIA_ACTION_3"
+        timeout:
+          minutes: 10
+        continue_on_timeout: true
+
+      # 3. Execute button actions
+      # 3. Button-Actions ausfuehren
+      - choose:
+          # Button 1: Light on
+          # Button 1: Licht an
+          - conditions:
+              - condition: template
+                value_template: "{{ wait.trigger and wait.trigger.event.data.action == 'LIA_ACTION_1' }}"
+            sequence:
+              - action: light.turn_on
+                target:
+                  entity_id: light.flur_decke  # DEPLOY: action 1 target
+
+          # Button 2: Ignore (do nothing)
+          # Button 2: Ignorieren (nichts tun)
+          - conditions:
+              - condition: template
+                value_template: "{{ wait.trigger and wait.trigger.event.data.action == 'LIA_ACTION_2' }}"
+            sequence: []
+
+          # Button 3: Alarm
+          - conditions:
+              - condition: template
+                value_template: "{{ wait.trigger and wait.trigger.event.data.action == 'LIA_ACTION_3' }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "⚠️ Alarm ausgeloest"
+                  message: "Manueller Alarm via Notification"
+                  notification_id: lia_manual_alarm
+
+        # Timeout: No response
+        # Timeout: Keine Reaktion
+        default: []

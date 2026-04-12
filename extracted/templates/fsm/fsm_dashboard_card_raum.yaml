@@ -1,0 +1,111 @@
+# ============================================================
+# FSM Dashboard Card — Raum · lily-agent
+# Standard HA Tile Cards (kein Custom)
+#
+# PLATZHALTER ersetzen:
+#   XX_RAUM       → 01_flur / 04_kueche / 05_bad
+#   XX_raum       → flur / kueche / bad (für timeout_*)
+#   XX_RAUM_LABEL → "Flur" / "Küche" / "Bad"
+#
+# Verwendung: LIA generiert diese Card nach `lia fsm scaffold` (FSM-Gerüst)
+# und fügt sie ins Raum-Dashboard ein.
+# ============================================================
+
+type: grid
+cards:
+  - type: heading
+    heading: FSM Lichtsteuerung XX_RAUM_LABEL
+    icon: mdi:state-machine
+
+  - type: tile
+    entity: input_select.fsm_XX_RAUM_motion_state
+    name: FSM Zustand
+    icon: mdi:state-machine
+    grid_options:
+      columns: 12
+
+  - type: tile
+    entity: timer.fsm_XX_RAUM_active_grace
+    name: Active Grace
+    icon: mdi:timer-sand
+    grid_options:
+      columns: 6
+
+  - type: tile
+    entity: timer.fsm_XX_RAUM_cooldown
+    name: Cooldown
+    icon: mdi:timer-outline
+    grid_options:
+      columns: 6
+
+  - type: tile
+    entity: input_boolean.fsm_XX_RAUM_action_in_progress
+    name: Action Flag
+    icon: mdi:flag
+    grid_options:
+      columns: 6
+
+  - type: heading
+    heading: Timeouts
+    icon: mdi:clock-outline
+    heading_style: subtitle
+
+  - type: tile
+    entity: input_number.timeout_XX_raum_tag
+    name: Timeout Tag
+    icon: mdi:white-balance-sunny
+    grid_options:
+      columns: 6
+    features:
+      - type: numeric-input
+        style: slider
+
+  - type: tile
+    entity: input_number.timeout_XX_raum_nacht
+    name: Timeout Nacht
+    icon: mdi:weather-night
+    grid_options:
+      columns: 6
+    features:
+      - type: numeric-input
+        style: slider
+
+# ============================================================
+# OPTIONALE ERWEITERUNGEN (bei Bedarf einkommentieren)
+# ============================================================
+#
+# --- Manual-Off Timer + Slider ---
+#  - type: tile
+#    entity: timer.fsm_XX_RAUM_manual_off
+#    name: Manual Timeout
+#    icon: mdi:timer-lock-outline
+#    grid_options:
+#      columns: 6
+#
+#  - type: tile
+#    entity: input_number.timeout_XX_raum_manual_off
+#    name: Timeout Manual
+#    icon: mdi:timer-lock-outline
+#    grid_options:
+#      columns: 12
+#    features:
+#      - type: numeric-input
+#        style: slider
+#
+# --- Lux aktuell + Schwelle ---
+#  - type: tile
+#    entity: sensor.XX_RAUM_lux_entity
+#    name: Lux aktuell
+#    icon: mdi:brightness-5
+#    grid_options:
+#      columns: 6
+#
+#  - type: tile
+#    entity: input_number.lux_schwelle_XX_raum
+#    name: Lux-Schwelle
+#    icon: mdi:brightness-6
+#    grid_options:
+#      columns: 6
+#    features:
+#      - type: numeric-input
+#        style: slider

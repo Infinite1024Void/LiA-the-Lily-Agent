@@ -1,0 +1,318 @@
+# OPTIONAL: If adaptive_lighting (HACS) is installed,
+# it handles color temperature/brightness automatically.
+# This pattern then only controls ON/OFF + manual override.
+# No conflict — AL controls HOW the light looks,
+# this pattern controls WHEN it turns on/off.
+# OPTIONAL: Wenn adaptive_lighting (HACS) installiert ist,
+# übernimmt es die Farbtemperatur/Helligkeit automatisch.
+# Dieses Muster steuert dann NUR AN/AUS + Manual Override.
+# Kein Konflikt — AL steuert WIE das Licht aussieht,
+# dieses Muster steuert WANN es an/aus geht.
+#
+# INFO: LIA Muster — Bewegungslicht FSM (5-State)
+# INFO: Domain: licht
+# INFO: Level: L2 (input_select State Machine mit Manual Override)
+# INFO: Community-Equivalent: Motion Light (566k Views) — als FSM mit Override
+# INFO: Pattern: Motion → Gate → choose + trigger.id → 5-State FSM
+# INFO: Prerequisite: binary_sensor motion, light entity, optional lux sensor
+#
+# States: OFF → ACTIVE → COOLDOWN → MANUAL_ON → MANUAL_OFF
+#
+# OFF:        Licht aus, wartet auf Motion
+# ACTIVE:     Motion erkannt, Licht an
+# COOLDOWN:   Motion weg, Timer laeuft, Licht noch an
+# MANUAL_ON:  Nutzer hat Licht manuell eingeschaltet → FSM greift nicht ein
+# MANUAL_OFF: Nutzer hat Licht manuell ausgeschaltet → FSM greift nicht ein
+#
+# Manual Override Detection: Wenn Licht-State sich aendert OHNE dass die
+# FSM-Automation es getan hat → Manual Override
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_select:
+  lia_05_bad_motion_light_state:  # DEPLOY: lia_XX_RAUM_motion_light_state
+    name: "Bad Motion Light Status"
+    options:
+      - "off"
+      - active
+      - cooldown
+      - manual_on
+      - manual_off
+
+input_boolean:
+  lia_05_bad_motion_light_fsm_active:  # DEPLOY: lia_XX_RAUM_motion_light_fsm_active
+    name: "Bad Motion Light FSM aktiv"
+    icon: mdi:state-machine
+    # INFO: Wird von der FSM gesetzt wenn SIE das Licht schaltet.
+    # Wenn Licht wechselt und dieses Flag false → Manual Override
+
+timer:
+  lia_05_bad_motion_cooldown:  # DEPLOY: lia_XX_RAUM_motion_cooldown
+    name: "Bad Motion Cooldown"
+    duration: "00:02:00"  # DEPLOY: cooldown duration
+    restore: true
+
+  lia_05_bad_motion_light_startup:  # DEPLOY: lia_XX_RAUM_motion_light_startup
+    name: "Bad Motion Light Startup-Timer"
+    duration: "00:00:15"
+    restore: false
+
+  lia_05_bad_manual_override:  # DEPLOY: lia_XX_RAUM_manual_override
+    name: "Bad Manual Override Timer"
+    duration: "00:30:00"  # DEPLOY: wie lange Manual Override aktiv bleibt
+    restore: true
+
+# ── Variables (central for all automations) ──────────────────────────
+# ── Variables (zentral fuer alle Automationen) ───────────────────────
+# INFO: Keine input_number hier — Lux-Schwelle und Brightness als
+# Jinja2-Defaults. DEPLOY-Kommentare zeigen was angepasst werden muss.
+
+# ── Automation: Main FSM ─────────────────────────────────────────────
+# ── Automation: Haupt-FSM ───────────────────────────────────────────
+automation:
+  - id: lia_05_bad_motion_light_fsm  # DEPLOY: lia_XX_RAUM_motion_light_fsm
+    alias: "05 Bad — Bewegungslicht FSM"
+    description: "5-State Motion Light mit Manual Override Detection"
+    mode: queued
+    max: 10
+    triggers:
+      # Motion AN
+      - trigger: state
+        entity_id: binary_sensor.bad_bewegung  # DEPLOY: motion sensor
+        to: "on"
+        not_from: [unavailable, unknown]
+        id: motion_on
+      # Motion AUS
+      - trigger: state
+        entity_id: binary_sensor.bad_bewegung  # DEPLOY: motion sensor
+        to: "off"
+        not_from: [unavailable, unknown]
+        id: motion_off
+      # Cooldown expired
+      # Cooldown abgelaufen
+      - trigger: state
+        entity_id: timer.lia_05_bad_motion_cooldown  # DEPLOY: match timer
+        from: active
+        to: idle
+        not_from: [unavailable, unknown]
+        id: cooldown_expired
+      # Manual override expired
+      # Manual Override abgelaufen
+      - trigger: state
+        entity_id: timer.lia_05_bad_manual_override  # DEPLOY: match timer
+        from: active
+        to: idle
+        not_from: [unavailable, unknown]
+        id: override_expired
+      # Light state changes (Manual Override Detection)
+      # Licht-State aendert sich (Manual Override Detection)
+      - trigger: state
+        entity_id: light.bad_decke  # DEPLOY: light entity
+        not_from: [unavailable, unknown]
+        id: light_changed
+      # HA-Restart
+      - trigger: homeassistant
+        event: start
+        id: ha_restart
+    conditions: []
+    actions:
+      - variables:
+          state: "{{ states('input_select.lia_05_bad_motion_light_state') }}"
+          fsm_did_it: "{{ is_state('input_boolean.lia_05_bad_motion_light_fsm_active', 'on') }}"
+          motion_on: "{{ is_state('binary_sensor.bad_bewegung', 'on') }}"
+          light_on: "{{ is_state('light.bad_decke', 'on') }}"
+          lux_ok: "{{ states('sensor.bad_lux') | float(0) < 40 }}"
+          # DEPLOY: match all entity names, lux threshold
+      - choose:
+          # ── HA-Restart → Reconciliation ────────────────────
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              # AP-01: Timer statt delay >= 5s
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_05_bad_motion_light_startup  # DEPLOY
+              - wait_for_trigger:
+                  - trigger: state
+                    entity_id: timer.lia_05_bad_motion_light_startup  # DEPLOY
+                    from: active
+                    to: idle
+                timeout: "00:00:25"
+                continue_on_timeout: true
+              - choose:
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ is_state('light.bad_decke', 'on') and is_state('binary_sensor.bad_bewegung', 'on') }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_05_bad_motion_light_state
+                        data:
+                          option: active
+                default:
+                  - action: input_select.select_option
+                    target:
+                      entity_id: input_select.lia_05_bad_motion_light_state
+                    data:
+                      option: "off"
+
+          # ── Manual Override Detection ──────────────────────
+          # Light changed, but FSM did not cause it
+          # Licht aendert sich, aber FSM hat es nicht getan
+          - conditions:
+              - condition: trigger
+                id: light_changed
+              - condition: template
+                value_template: "{{ not fsm_did_it }}"
+              - condition: template
+                value_template: "{{ state not in ['manual_on', 'manual_off'] }}"
+            sequence:
+              - choose:
+                  # User turned the light on
+                  # Nutzer hat Licht eingeschaltet
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ light_on }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_05_bad_motion_light_state
+                        data:
+                          option: manual_on
+                      - action: timer.cancel
+                        target:
+                          entity_id: timer.lia_05_bad_manual_override
+                      - action: timer.start
+                        target:
+                          entity_id: timer.lia_05_bad_manual_override
+                default:
+                  # User turned the light off
+                  # Nutzer hat Licht ausgeschaltet
+                  - action: input_select.select_option
+                    target:
+                      entity_id: input_select.lia_05_bad_motion_light_state
+                    data:
+                      option: manual_off
+                  - action: timer.cancel
+                    target:
+                      entity_id: timer.lia_05_bad_manual_override
+                  - action: timer.start
+                    target:
+                      entity_id: timer.lia_05_bad_manual_override
+
+          # ── FSM hat geschaltet → Flag zuruecksetzen ────────
+          - conditions:
+              - condition: trigger
+                id: light_changed
+              - condition: template
+                value_template: "{{ fsm_did_it }}"
+            sequence:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.lia_05_bad_motion_light_fsm_active
+
+          # ── OFF + Motion → ACTIVE ──────────────────────────
+          - conditions:
+              - condition: trigger
+                id: motion_on
+              - condition: template
+                value_template: "{{ state == 'off' }}"
+              - condition: template
+                value_template: "{{ lux_ok }}"
+                # DEPLOY: Lux-Gate entfernen wenn kein Lux-Sensor
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_motion_light_state
+                data:
+                  option: active
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.lia_05_bad_motion_light_fsm_active
+              - action: light.turn_on
+                target:
+                  entity_id: light.bad_decke  # DEPLOY
+                data:
+                  brightness_pct: 100  # DEPLOY: brightness
+                  # OPTIONAL: color_temp_kelvin: 4000
+
+          # ── ACTIVE + Motion aus → COOLDOWN ─────────────────
+          - conditions:
+              - condition: trigger
+                id: motion_off
+              - condition: template
+                value_template: "{{ state == 'active' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_motion_light_state
+                data:
+                  option: cooldown
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_05_bad_motion_cooldown
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_05_bad_motion_cooldown
+
+          # ── COOLDOWN + Motion zurueck → ACTIVE ─────────────
+          - conditions:
+              - condition: trigger
+                id: motion_on
+              - condition: template
+                value_template: "{{ state == 'cooldown' }}"
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_05_bad_motion_cooldown
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_motion_light_state
+                data:
+                  option: active
+
+          # ── COOLDOWN abgelaufen → OFF ──────────────────────
+          - conditions:
+              - condition: trigger
+                id: cooldown_expired
+              - condition: template
+                value_template: "{{ state == 'cooldown' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_motion_light_state
+                data:
+                  option: "off"
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.lia_05_bad_motion_light_fsm_active
+              - action: light.turn_off
+                target:
+                  entity_id: light.bad_decke  # DEPLOY
+
+          # ── Manual override expired → back to OFF ────────────
+          # ── Manual Override abgelaufen → zurueck zu OFF ────
+          - conditions:
+              - condition: trigger
+                id: override_expired
+              - condition: template
+                value_template: "{{ state in ['manual_on', 'manual_off'] }}"
+            sequence:
+              # If light is still on → turn off
+              # Wenn Licht noch an → ausschalten
+              - choose:
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ is_state('light.bad_decke', 'on') and not motion_on }}"
+                    sequence:
+                      - action: input_boolean.turn_on
+                        target:
+                          entity_id: input_boolean.lia_05_bad_motion_light_fsm_active
+                      - action: light.turn_off
+                        target:
+                          entity_id: light.bad_decke
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_motion_light_state
+                data:
+                  option: "off"

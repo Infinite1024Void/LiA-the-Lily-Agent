@@ -1,0 +1,259 @@
+# templates/heating/schedule/schedule_panel_hmip.yaml
+# lily-agent · HmIP Schedule Panel
+#
+# Scaffolded by: lia hmip heating scaffold-panel ENTITY
+# Source of Truth: homematicip_local / CCU Heizgruppe
+#
+# Platzhalter:
+#   ENTITY    = climate.heizgruppe_RAUM       ← anpassen
+#   RAUM      = wohnzimmer                    ← anpassen
+#   FRIENDLY  = Wohnzimmer                    ← anpassen
+#
+# Struktur:
+#   - Input-Helper für Basis + 3 Phasen (Morgens/Tagsüber/Abends)
+#   - Template-Sensor: nächster Wechsel + aktuelle Soll-Temp aus Schedule
+#   - Automation: Helper-Änderung → TRV sync via homematicip_local
+#   - Card-Config: Stufengraph (read-only) + Phasenliste (editierbar)
+#
+# ⚠️ Schreibt auf physische Heizgruppe — Änderungen wirken sofort am TRV!
+# ⚠️ Exzessives Schreiben auf MASTER-Paramset kann den Gerätespeicher beschädigen.
+#     Deshalb: Helper-Sync nur bei echter Änderung, nicht bei jedem State-Event.
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 1. INPUT HELPER — Editierbare Schedule-Parameter
+# ──────────────────────────────────────────────────────────────────────────────
+
+input_number:
+  heating_RAUM_basis_temp:
+    name: "FRIENDLY Basis-Temperatur"
+    icon: mdi:thermometer-low
+    min: 5
+    max: 24
+    step: 0.5
+    unit_of_measurement: "°C"
+    # ← Startwert aus schedule_data.MONDAY.base_temperature
+
+  heating_RAUM_phase1_temp:
+    name: "FRIENDLY Morgens °C"
+    icon: mdi:thermometer
+    min: 5
+    max: 28
+    step: 0.5
+    unit_of_measurement: "°C"
+    # ← Startwert aus schedule_data Phase 1
+
+  heating_RAUM_phase2_temp:
+    name: "FRIENDLY Abends °C"
+    icon: mdi:thermometer
+    min: 5
+    max: 28
+    step: 0.5
+    unit_of_measurement: "°C"
+    # ← Startwert aus schedule_data Phase 2
+
+input_datetime:
+  heating_RAUM_phase1_start:
+    name: "FRIENDLY Morgens Start"
+    has_time: true
+    has_date: false
+    icon: mdi:clock-start
+    # ← Startwert z.B. 06:00
+
+  heating_RAUM_phase1_end:
+    name: "FRIENDLY Morgens Ende"
+    has_time: true
+    has_date: false
+    icon: mdi:clock-end
+    # ← Startwert z.B. 09:00
+
+  heating_RAUM_phase2_start:
+    name: "FRIENDLY Abends Start"
+    has_time: true
+    has_date: false
+    icon: mdi:clock-start
+    # ← Startwert z.B. 17:00
+
+  heating_RAUM_phase2_end:
+    name: "FRIENDLY Abends Ende"
+    has_time: true
+    has_date: false
+    icon: mdi:clock-end
+    # ← Startwert z.B. 22:00
+
+input_select:
+  heating_RAUM_profil:
+    name: "FRIENDLY Heizprofil"
+    icon: mdi:radiator
+    options:
+      - "P1"
+      - "P2"
+      - "P3"
+    # ← options und initial aus available_profiles / current_schedule_profile
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 2. TEMPLATE SENSOR — Nächster Wechsel + Schedule-Soll
+# ──────────────────────────────────────────────────────────────────────────────
+
+template:
+  - sensor:
+      - name: "FRIENDLY Heizplan Soll"
+        unique_id: heating_RAUM_schedule_target
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state: >
+          {% set basis = states('input_number.heating_RAUM_basis_temp') | float(17) %}
+          {% set p1_start = states('input_datetime.heating_RAUM_phase1_start') %}
+          {% set p1_end   = states('input_datetime.heating_RAUM_phase1_end') %}
+          {% set p1_temp  = states('input_number.heating_RAUM_phase1_temp') | float(basis) %}
+          {% set p2_start = states('input_datetime.heating_RAUM_phase2_start') %}
+          {% set p2_end   = states('input_datetime.heating_RAUM_phase2_end') %}
+          {% set p2_temp  = states('input_number.heating_RAUM_phase2_temp') | float(basis) %}
+          {% set now_t = now().strftime('%H:%M') %}
+          {% if p1_start <= now_t < p1_end %}{{ p1_temp }}
+          {% elif p2_start <= now_t < p2_end %}{{ p2_temp }}
+          {% else %}{{ basis }}
+          {% endif %}
+        attributes:
+          next_switch: >
+            {% set basis = states('input_number.heating_RAUM_basis_temp') | float(17) %}
+            {% set p1_start = states('input_datetime.heating_RAUM_phase1_start') %}
+            {% set p1_end   = states('input_datetime.heating_RAUM_phase1_end') %}
+            {% set p1_temp  = states('input_number.heating_RAUM_phase1_temp') | float(basis) %}
+            {% set p2_start = states('input_datetime.heating_RAUM_phase2_start') %}
+            {% set p2_end   = states('input_datetime.heating_RAUM_phase2_end') %}
+            {% set p2_temp  = states('input_number.heating_RAUM_phase2_temp') | float(basis) %}
+            {% set now_t = now().strftime('%H:%M') %}
+            {% if now_t < p1_start %}{{ p1_start }} → {{ p1_temp }}°C
+            {% elif now_t < p1_end %}{{ p1_end }} → {{ basis }}°C
+            {% elif now_t < p2_start %}{{ p2_start }} → {{ p2_temp }}°C
+            {% elif now_t < p2_end %}{{ p2_end }} → {{ basis }}°C
+            {% else %}morgen {{ p1_start }} → {{ p1_temp }}°C
+            {% endif %}
+          profil: "{{ states('input_select.heating_RAUM_profil') }}"
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 3. AUTOMATION — Helper-Änderung → TRV sync
+# ──────────────────────────────────────────────────────────────────────────────
+#
+# ⚠️ Diese Automation wird in automations.yaml eingetragen, NICHT im Package.
+#     LiA zeigt nach dem Scaffold den passenden automations.yaml-Block.
+#
+# --- Auslagern in automations.yaml: ---
+#
+# - alias: "FRIENDLY Heizprofil → TRV sync"
+#   id: heating_RAUM_profile_sync
+#   description: "Scaffolded by lily-agent — Profilwechsel auf Heizgruppe"
+#   mode: single
+#   trigger:
+#     - platform: state
+#       entity_id: input_select.heating_RAUM_profil
+#       not_from:
+#         - unavailable
+#         - unknown
+#   action:
+#     - action: homematicip_local.put_paramset
+#       data:
+#         device_id: DEVICE_ID           # ← anpassen
+#         paramset_key: MASTER
+#         paramset:
+#           WEEK_PROGRAM_POINTER: >
+#             {{ {'P1': 0, 'P2': 1, 'P3': 2, 'P4': 3, 'P5': 4, 'P6': 5}
+#                [trigger.to_state.state] | default(0) }}
+#
+# - alias: "FRIENDLY Schedule → TRV sync"
+#   id: heating_RAUM_schedule_sync
+#   description: "Scaffolded by lily-agent — Schedule-Änderung auf Heizgruppe"
+#   mode: single
+#   trigger:
+#     - platform: state
+#       entity_id:
+#         - input_number.heating_RAUM_basis_temp
+#         - input_number.heating_RAUM_phase1_temp
+#         - input_number.heating_RAUM_phase2_temp
+#         - input_datetime.heating_RAUM_phase1_start
+#         - input_datetime.heating_RAUM_phase1_end
+#         - input_datetime.heating_RAUM_phase2_start
+#         - input_datetime.heating_RAUM_phase2_end
+#       not_from:
+#         - unavailable
+#         - unknown
+#     # Debounce: 5s warten bis Nutzer fertig editiert
+#   condition:
+#     - condition: template
+#       value_template: >
+#         {{ (as_timestamp(now()) - as_timestamp(trigger.to_state.last_changed)) < 2 }}
+#   action:
+#     - delay: "00:00:05"
+#     - action: homematicip_local.set_schedule_profile
+#       data:
+#         device_id: DEVICE_ID           # ← anpassen
+#         schedule_entry:
+#           day: "{{ now().strftime('%A').upper() }}"
+#           base_temperature: >
+#             {{ states('input_number.heating_RAUM_basis_temp') | float(17) }}
+#           periods:
+#             - starttime: "{{ states('input_datetime.heating_RAUM_phase1_start') }}"
+#               endtime: "{{ states('input_datetime.heating_RAUM_phase1_end') }}"
+#               temperature: >
+#                 {{ states('input_number.heating_RAUM_phase1_temp') | float(21) }}
+#             - starttime: "{{ states('input_datetime.heating_RAUM_phase2_start') }}"
+#               endtime: "{{ states('input_datetime.heating_RAUM_phase2_end') }}"
+#               temperature: >
+#                 {{ states('input_number.heating_RAUM_phase2_temp') | float(21) }}
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 4. DASHBOARD CARD CONFIG
+# ──────────────────────────────────────────────────────────────────────────────
+#
+# Einfügen in Dashboard-YAML oder über HA UI:
+#
+# type: vertical-stack
+# cards:
+#   # ── Stufengraph (read-only) ──────────────────────────────────
+#   - type: markdown
+#     title: "🌡️ FRIENDLY — Heizprofil"
+#     content: >
+#       {% set basis = states('input_number.heating_RAUM_basis_temp') | float(17) %}
+#       {% set p1s = states('input_datetime.heating_RAUM_phase1_start') %}
+#       {% set p1e = states('input_datetime.heating_RAUM_phase1_end') %}
+#       {% set p1t = states('input_number.heating_RAUM_phase1_temp') | float(21) %}
+#       {% set p2s = states('input_datetime.heating_RAUM_phase2_start') %}
+#       {% set p2e = states('input_datetime.heating_RAUM_phase2_end') %}
+#       {% set p2t = states('input_number.heating_RAUM_phase2_temp') | float(21) %}
+#       {% set ist = state_attr('ENTITY', 'current_temperature') %}
+#       {% set soll = state_attr('ENTITY', 'temperature') %}
+#       {% set modus = states('ENTITY') %}
+#       {% set profil = states('input_select.heating_RAUM_profil') %}
+#       {% set next = state_attr('sensor.FRIENDLY_heizplan_soll', 'next_switch') | default('?') %}
+#
+#       **Profil {{ profil }}** · {{ modus }} · Ist {{ ist }}°C → Soll {{ soll }}°C
+#       Nächster Wechsel: {{ next }}
+#
+#       ---
+#
+#       | Zeit | 00 | {{ p1s[:2] }} | {{ p1e[:2] }} | {{ p2s[:2] }} | {{ p2e[:2] }} | 24 |
+#       |------|----|----|----|----|----|----|
+#       | °C | {{ basis }} | **{{ p1t }}** | {{ basis }} | **{{ p2t }}** | {{ basis }} | · |
+#
+#   # ── Phasenliste (editierbar) ─────────────────────────────────
+#   - type: entities
+#     title: "Zeitprogramm bearbeiten"
+#     show_header_toggle: false
+#     entities:
+#       - entity: input_select.heating_RAUM_profil
+#       - entity: input_number.heating_RAUM_basis_temp
+#       - type: divider
+#       - type: section
+#         label: "Morgens"
+#       - entity: input_datetime.heating_RAUM_phase1_start
+#       - entity: input_datetime.heating_RAUM_phase1_end
+#       - entity: input_number.heating_RAUM_phase1_temp
+#       - type: section
+#         label: "Abends"
+#       - entity: input_datetime.heating_RAUM_phase2_start
+#       - entity: input_datetime.heating_RAUM_phase2_end
+#       - entity: input_number.heating_RAUM_phase2_temp
+#
+#   # ── Thermostat (direkte Steuerung) ───────────────────────────
+#   - type: thermostat
+#     entity: ENTITY

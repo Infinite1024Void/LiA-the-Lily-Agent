@@ -1,0 +1,387 @@
+# INFO: LIA Muster — Raumklima-Komfort FSM (6-State)
+# INFO: Domain: klima
+# INFO: Level: L1 (input_select State Machine)
+# INFO: Pattern: Temperatur + Luftfeuchte + CO2 + Taupunkt → 6 States → Aktoren
+# INFO: Prerequisite: Temperatur-Sensor, Luftfeuchte-Sensor, CO2-Sensor (optional)
+# INFO: Community-Equivalent: Keins — LIA-Original basierend auf Physik-Referenz
+#
+# States: OPTIMAL → TOO_WARM → TOO_COLD → TOO_HUMID → TOO_DRY → VENTILATE
+#
+# Prioritaetskette: VENTILATE (CO2) > TOO_HUMID/TOO_DRY > TOO_WARM/TOO_COLD > OPTIMAL
+#
+# Physik:
+# - Taupunkt = f(Temperatur, Luftfeuchte) → Schimmelrisiko
+# - CO2 > 1000 ppm → Lueften zwingend
+# - Relative Feuchte 40-60% = Komfort
+# - Temperatur 20-24°C = Komfort (DEPLOY: an Raum anpassen)
+#
+# Actuators: Heating (climate), ventilation (fan/switch), AC (climate, optional)
+# Aktoren: Heizung (climate), Lueftung (fan/switch), Klimaanlage (climate, optional)
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_select:
+  lia_04_wz_klima_state:  # DEPLOY: lia_XX_RAUM_klima_state
+    name: "Wohnzimmer Raumklima Status"
+    options:
+      - optimal
+      - too_warm
+      - too_cold
+      - too_humid
+      - too_dry
+      - ventilate
+
+input_number:
+  lia_04_wz_klima_temp_min:  # DEPLOY
+    name: "Wohnzimmer Klima Temperatur Min"
+    min: 15
+    max: 25
+    step: 0.5
+    # Kein initial: — AP-10. DEPLOY: via HA UI (Default: 20)
+    unit_of_measurement: "°C"
+
+  lia_04_wz_klima_temp_max:  # DEPLOY
+    name: "Wohnzimmer Klima Temperatur Max"
+    min: 20
+    max: 30
+    step: 0.5
+    # Kein initial: — AP-10. DEPLOY: via HA UI (Default: 24)
+    unit_of_measurement: "°C"
+
+  lia_04_wz_klima_humi_min:  # DEPLOY
+    name: "Wohnzimmer Klima Feuchte Min"
+    min: 20
+    max: 50
+    step: 5
+    # Kein initial: — AP-10. DEPLOY: via HA UI (Default: 40)
+    unit_of_measurement: "%"
+
+  lia_04_wz_klima_humi_max:  # DEPLOY
+    name: "Wohnzimmer Klima Feuchte Max"
+    min: 50
+    max: 80
+    step: 5
+    # Kein initial: — AP-10. DEPLOY: via HA UI (Default: 60)
+    unit_of_measurement: "%"
+
+  lia_04_wz_klima_co2_max:  # DEPLOY
+    name: "Wohnzimmer Klima CO2 Max"
+    min: 600
+    max: 2000
+    step: 50
+    # Kein initial: — AP-10. DEPLOY: via HA UI (Default: 1000)
+    unit_of_measurement: "ppm"
+
+timer:
+  lia_comfort_startup:
+    duration: "00:00:30"  # DEPLOY: startup delay for entity init
+    restore: false
+  lia_04_wz_klima_debounce:  # DEPLOY: lia_XX_RAUM_klima_debounce
+    name: "Wohnzimmer Klima Debounce"
+    duration: "00:03:00"  # INFO: Verhindert Flapping bei Grenzwerten
+    restore: true
+
+# ── Template Sensor: Taupunkt ───────────────────────────────────────
+template:
+  - sensor:
+      - name: "Wohnzimmer Taupunkt"  # DEPLOY: Raumname
+        unique_id: lia_04_wz_taupunkt  # DEPLOY: lia_XX_RAUM_taupunkt
+        state: >-
+          {% set t = states('sensor.wohnzimmer_temperatur') | float(20) %}
+          {% set rh = states('sensor.wohnzimmer_luftfeuchte') | float(50) %}
+          {% set a = 17.271 %}
+          {% set b = 237.7 %}
+          {% set gamma = (a * t / (b + t)) + (rh / 100) | log %}
+          {{ ((b * gamma) / (a - gamma)) | round(1) }}
+          {# INFO: Magnus-Formel. DEPLOY: entity_ids anpassen #}
+        unit_of_measurement: "°C"
+        device_class: temperature
+        icon: mdi:water-thermometer
+
+      - name: "Wohnzimmer Schimmelrisiko"  # DEPLOY: Raumname
+        unique_id: lia_04_wz_schimmelrisiko  # DEPLOY
+        state: >-
+          {% set t = states('sensor.wohnzimmer_temperatur') | float(20) %}
+          {% set rh = states('sensor.wohnzimmer_luftfeuchte') | float(50) %}
+          {% set dp = states('sensor.wohnzimmer_taupunkt') | float(10) %}
+          {% set wall_temp = t - 3 %}
+          {# INFO: Wandtemp ca. 3°C unter Raumtemp (Aussenwand) #}
+          {% if wall_temp <= dp %}kritisch
+          {% elif wall_temp <= dp + 2 %}erhoht
+          {% elif rh > 70 %}erhoht
+          {% else %}niedrig{% endif %}
+          {# DEPLOY: wall_temp Offset an Daemmung anpassen #}
+        icon: mdi:mushroom
+
+# ── Automation: Klima-Komfort FSM ───────────────────────────────────
+automation:
+  - id: lia_04_wz_klima_fsm  # DEPLOY: lia_XX_RAUM_klima_fsm
+    alias: "04 Wohnzimmer — Raumklima FSM"
+    description: "Temperatur + Feuchte + CO2 → 6-State Klima-Steuerung"
+    mode: queued
+    max: 5
+    triggers:
+      # Temperature
+      # Temperatur
+      - trigger: state
+        entity_id: sensor.wohnzimmer_temperatur  # DEPLOY: temperature sensor
+        not_from: [unavailable, unknown]
+        id: temp_change
+      # Humidity
+      # Luftfeuchte
+      - trigger: state
+        entity_id: sensor.wohnzimmer_luftfeuchte  # DEPLOY: humidity sensor
+        not_from: [unavailable, unknown]
+        id: humi_change
+      # CO2 (optional — remove if no CO2 sensor)
+      # CO2 (optional — entfernen wenn kein CO2-Sensor)
+      - trigger: state
+        entity_id: sensor.wohnzimmer_co2  # DEPLOY: CO2 sensor (oder Trigger entfernen)
+        not_from: [unavailable, unknown]
+        id: co2_change
+      # Debounce expired
+      # Debounce abgelaufen
+      - trigger: state
+        entity_id: timer.lia_04_wz_klima_debounce  # DEPLOY: match timer
+        from: active
+        to: idle
+        not_from: [unavailable, unknown]
+        id: debounce_done
+      # HA-Restart
+      - trigger: homeassistant
+        event: start
+        id: ha_restart
+    conditions: []
+    actions:
+      - variables:
+          state: "{{ states('input_select.lia_04_wz_klima_state') }}"
+          temp: "{{ states('sensor.wohnzimmer_temperatur') | float(20) }}"
+          humi: "{{ states('sensor.wohnzimmer_luftfeuchte') | float(50) }}"
+          co2: "{{ states('sensor.wohnzimmer_co2') | float(400) }}"
+          temp_min: "{{ states('input_number.lia_04_wz_klima_temp_min') | float(20) }}"
+          temp_max: "{{ states('input_number.lia_04_wz_klima_temp_max') | float(24) }}"
+          humi_min: "{{ states('input_number.lia_04_wz_klima_humi_min') | float(40) }}"
+          humi_max: "{{ states('input_number.lia_04_wz_klima_humi_max') | float(60) }}"
+          co2_max: "{{ states('input_number.lia_04_wz_klima_co2_max') | float(1000) }}"
+          # DEPLOY: match all entity names
+          # Hysterese-Werte (INFO: verhindern Flapping)
+          temp_hyst: 0.5
+          humi_hyst: 3
+          co2_hyst: 50
+          # CO2-Sensor vorhanden? (INFO: CO2 ist optional laut Doku)
+          co2_available: "{{ states('sensor.wohnzimmer_co2') not in ['unknown', 'unavailable', 'none', ''] }}"
+          # Ziel-State berechnen (Prioritaetskette)
+          # INFO: Echte Hysterese — Schwelle abhaengig vom AKTUELLEN State.
+          # Wenn aktuell OPTIMAL und Temp steigt: erst bei temp_max wechseln.
+          # Wenn aktuell TOO_WARM und Temp sinkt: erst bei temp_max - temp_hyst zurueck.
+          target_state: >-
+            {% if co2_available and co2 | float > co2_max | float %}ventilate
+            {% elif co2_available and state == 'ventilate' and co2 | float > (co2_max | float - co2_hyst) %}ventilate
+            {% elif humi | float > humi_max | float %}too_humid
+            {% elif state == 'too_humid' and humi | float > (humi_max | float - humi_hyst) %}too_humid
+            {% elif humi | float < humi_min | float %}too_dry
+            {% elif state == 'too_dry' and humi | float < (humi_min | float + humi_hyst) %}too_dry
+            {% elif temp | float > temp_max | float %}too_warm
+            {% elif state == 'too_warm' and temp | float > (temp_max | float - temp_hyst) %}too_warm
+            {% elif temp | float < temp_min | float %}too_cold
+            {% elif state == 'too_cold' and temp | float < (temp_min | float + temp_hyst) %}too_cold
+            {% else %}optimal{% endif %}
+      - choose:
+          # ── HA-Restart → Reconciliation ────────────────────
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_comfort_startup
+              - wait_for_trigger:
+                  - trigger: state
+                    entity_id: timer.lia_comfort_startup
+                    from: active
+                    to: idle
+                timeout: "00:01:00"
+                continue_on_timeout: true
+              - variables:
+                  t: "{{ states('sensor.wohnzimmer_temperatur') | float(20) }}"
+                  h: "{{ states('sensor.wohnzimmer_luftfeuchte') | float(50) }}"
+                  c: "{{ states('sensor.wohnzimmer_co2') | float(400) }}"
+                  c_avail: "{{ states('sensor.wohnzimmer_co2') not in ['unknown', 'unavailable', 'none', ''] }}"
+                  zone: >-
+                    {% if c_avail and c | float > co2_max | float %}ventilate
+                    {% elif h | float > humi_max | float %}too_humid
+                    {% elif h | float < humi_min | float %}too_dry
+                    {% elif t | float > temp_max | float %}too_warm
+                    {% elif t | float < temp_min | float %}too_cold
+                    {% else %}optimal{% endif %}
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_klima_state
+                data:
+                  option: "{{ zone }}"
+
+          # ── Sensor-Aenderung → Debounce starten ────────────
+          - conditions:
+              - condition: trigger
+                id:
+                  - temp_change
+                  - humi_change
+                  - co2_change
+              - condition: template
+                value_template: "{{ target_state != state }}"
+            sequence:
+              # VENTILATE ist dringend → kein Debounce
+              - choose:
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ target_state == 'ventilate' and state != 'ventilate' }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_04_wz_klima_state
+                        data:
+                          option: ventilate
+                default:
+                  - action: timer.cancel
+                    target:
+                      entity_id: timer.lia_04_wz_klima_debounce
+                  - action: timer.start
+                    target:
+                      entity_id: timer.lia_04_wz_klima_debounce
+
+          # ── Debounce abgelaufen → State wechseln ──────────
+          - conditions:
+              - condition: trigger
+                id: debounce_done
+            sequence:
+              # Nochmal berechnen (Werte koennen sich waehrend Debounce geaendert haben)
+              - variables:
+                  t_now: "{{ states('sensor.wohnzimmer_temperatur') | float(20) }}"
+                  h_now: "{{ states('sensor.wohnzimmer_luftfeuchte') | float(50) }}"
+                  c_now: "{{ states('sensor.wohnzimmer_co2') | float(400) }}"
+                  c_now_avail: "{{ states('sensor.wohnzimmer_co2') not in ['unknown', 'unavailable', 'none', ''] }}"
+                  zone_now: >-
+                    {% if c_now_avail and c_now | float > co2_max | float %}ventilate
+                    {% elif h_now | float > humi_max | float %}too_humid
+                    {% elif h_now | float < humi_min | float %}too_dry
+                    {% elif t_now | float > temp_max | float %}too_warm
+                    {% elif t_now | float < temp_min | float %}too_cold
+                    {% else %}optimal{% endif %}
+              - condition: template
+                value_template: "{{ zone_now != state }}"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_klima_state
+                data:
+                  option: "{{ zone_now }}"
+
+  # ── Aktoren-Steuerung bei State-Wechsel ───────────────────────────
+  - id: lia_04_wz_klima_aktoren  # DEPLOY: lia_XX_RAUM_klima_aktoren
+    alias: "04 Wohnzimmer — Klima Aktoren"
+    description: "Steuert Heizung/Lueftung/Klima basierend auf Klima-State"
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: state
+        entity_id: input_select.lia_04_wz_klima_state
+        not_from: [unavailable, unknown]
+        id: state_change
+    conditions: []
+    actions:
+      - variables:
+          klima_state: "{{ states('input_select.lia_04_wz_klima_state') }}"
+          temp_comfort: "{{ states('input_number.lia_04_wz_klima_temp_min') | float(20) + 1 }}"
+          # INFO: Zieltemperatur = temp_min + 1 (Mitte des Komfortbands)
+      - choose:
+          # ── OPTIMAL → Normalzustand ────────────────────────
+          - conditions:
+              - condition: template
+                value_template: "{{ klima_state == 'optimal' }}"
+            sequence:
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.wohnzimmer_heizung  # DEPLOY
+                data:
+                  temperature: "{{ temp_comfort }}"
+              # Ventilation to low/off
+              # Lueftung auf niedrig/aus
+              - action: fan.turn_off
+                target:
+                  entity_id: fan.wohnzimmer_lueftung  # DEPLOY: fan entity (oder entfernen)
+
+          # ── TOO_COLD → Heizung hoch ────────────────────────
+          - conditions:
+              - condition: template
+                value_template: "{{ klima_state == 'too_cold' }}"
+            sequence:
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.wohnzimmer_heizung  # DEPLOY
+                data:
+                  temperature: "{{ temp_comfort + 1 }}"
+                  # INFO: +1° ueber Komfort um schneller aufzuheizen
+
+          # ── TOO_WARM → Heizung runter, ggf. Klima an ──────
+          - conditions:
+              - condition: template
+                value_template: "{{ klima_state == 'too_warm' }}"
+            sequence:
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.wohnzimmer_heizung
+                data:
+                  temperature: "{{ temp_comfort - 2 }}"
+              # OPTIONAL: Klimaanlage einschalten
+              # - action: climate.set_hvac_mode
+              #   target:
+              #     entity_id: climate.wohnzimmer_klima  # DEPLOY
+              #   data:
+              #     hvac_mode: cool
+
+          # ── TOO_HUMID → Lueftung an ────────────────────────
+          - conditions:
+              - condition: template
+                value_template: "{{ klima_state == 'too_humid' }}"
+            sequence:
+              - action: fan.turn_on
+                target:
+                  entity_id: fan.wohnzimmer_lueftung  # DEPLOY
+                data:
+                  percentage: 60  # DEPLOY: Lueftungsstufe
+              - action: persistent_notification.create
+                data:
+                  title: "Raumklima: Zu feucht"
+                  message: >-
+                    {{ states('sensor.wohnzimmer_luftfeuchte') }}% Feuchte im Wohnzimmer.
+                    Lueftung eingeschaltet.
+
+          # ── TOO_DRY → Lueftung aus, Hinweis ────────────────
+          - conditions:
+              - condition: template
+                value_template: "{{ klima_state == 'too_dry' }}"
+            sequence:
+              - action: fan.turn_off
+                target:
+                  entity_id: fan.wohnzimmer_lueftung  # DEPLOY
+              - action: persistent_notification.create
+                data:
+                  title: "Raumklima: Zu trocken"
+                  message: >-
+                    {{ states('sensor.wohnzimmer_luftfeuchte') }}% Feuchte im Wohnzimmer.
+                    Befeuchter pruefen oder Lueftung reduzieren.
+
+          # ── VENTILATE → Lueftung voll, Warnung ─────────────
+          - conditions:
+              - condition: template
+                value_template: "{{ klima_state == 'ventilate' }}"
+            sequence:
+              - action: fan.turn_on
+                target:
+                  entity_id: fan.wohnzimmer_lueftung  # DEPLOY
+                data:
+                  percentage: 100
+              - action: persistent_notification.create
+                data:
+                  title: "Raumklima: Lueften!"
+                  message: >-
+                    CO2 bei {{ states('sensor.wohnzimmer_co2') }} ppm im Wohnzimmer.
+                    Fenster oeffnen oder Lueftung laeuft auf Maximum.

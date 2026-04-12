@@ -1,0 +1,87 @@
+# INFO: LIA Muster — Tuer/Fenster zu lange offen
+# INFO: Domain: batterie/monitoring
+# INFO: Level: L0
+# INFO: Community-Equivalent: Contact Sensor Left Open (52k Views)
+# INFO: Pattern: Door/Window open for > X min → Notification (+ Heizungs-Kontext)
+# INFO: Prerequisite: binary_sensor mit device_class door/window
+#
+# Improvement over community blueprint:
+# Verbesserung gegenueber Community-Blueprint:
+# - Context awareness: If heating is running AND window open → more urgent
+# - Kontext-Awareness: Wenn Heizung laeuft UND Fenster offen → dringender
+# - Repeat notifications at configurable interval
+# - Repeat-Notifications in konfigurierbarem Intervall
+# - Auto-clear on closing
+# - Auto-Clear bei Schliessen
+
+automation:
+  - id: lia_fenster_offen_warnung  # DEPLOY: lia_XX_RAUM_fenster_offen
+    alias: "Fenster zu lange offen"
+    description: "Warnt wenn Tuer/Fenster laenger als X Minuten offen"
+    mode: parallel
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id:
+          - binary_sensor.bad_fenster       # DEPLOY: alle Kontaktsensoren
+          - binary_sensor.kueche_fenster    # DEPLOY
+          - binary_sensor.schlafzimmer_fenster  # DEPLOY
+        to: "on"
+        for:
+          minutes: 10  # DEPLOY: initial delay before first notification
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - variables:
+          sensor_name: "{{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }}"
+          area: "{{ area_name(trigger.entity_id) | default('Unbekannt') }}"
+          # Context: Heating running?
+          # Kontext: Heizung laeuft?
+          heating_active: >-
+            {{ states.climate
+               | selectattr('state', 'in', ['heating', 'heat'])
+               | list | length > 0 }}
+          severity: "{{ 'WARNUNG — Heizung laeuft!' if heating_active else 'Info' }}"
+      - action: persistent_notification.create
+        data:
+          title: >-
+            {% if heating_active %}⚠️{% else %}🪟{% endif %}
+            {{ sensor_name }} offen ({{ severity }})
+          message: >-
+            {{ sensor_name }} in {{ area }} ist seit 10+ Minuten offen.
+            {% if heating_active %}Die Heizung laeuft — Energieverschwendung!{% endif %}
+          notification_id: "lia_contact_open_{{ trigger.entity_id | replace('.', '_') }}"
+      # OPTIONAL: Repeat alle 15 Min
+      # - repeat:
+      #     while:
+      #       - condition: state
+      #         entity_id: "{{ trigger.entity_id }}"
+      #         state: "on"
+      #     sequence:
+      #       - delay:
+      #           minutes: 15
+      #       - action: notify.mobile_app  # DEPLOY
+      #         data:
+      #           message: "{{ sensor_name }} immer noch offen!"
+
+  - id: lia_fenster_geschlossen_clear
+    alias: "Fenster geschlossen — Warnung aufheben"
+    description: "Loescht Notification wenn Fenster geschlossen wird"
+    mode: parallel
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id:
+          - binary_sensor.bad_fenster       # DEPLOY: gleiche Sensoren wie oben
+          - binary_sensor.kueche_fenster
+          - binary_sensor.schlafzimmer_fenster
+        to: "off"
+        not_from:
+          - unavailable
+          - unknown
+    actions:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "lia_contact_open_{{ trigger.entity_id | replace('.', '_') }}"

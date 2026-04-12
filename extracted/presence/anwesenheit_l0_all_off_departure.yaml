@@ -1,0 +1,127 @@
+# INFO: LIA Muster — Alles Aus bei Abwesenheit
+# INFO: Domain: anwesenheit
+# INFO: Level: L0 (stateless)
+# INFO: Community-Equivalent: "Turn off everything when nobody home" (Top 5 Request)
+# INFO: Pattern: Letzte Person verlaesst Haus → Lichter aus, Heizung ECO, Medien aus
+# INFO: Prerequisite: person entities, light/climate/media_player entities
+#
+# Trigger: zone.home occupancy drops to 0 (last person leaves)
+# Trigger: zone.home occupancy wird 0 (letzte Person geht)
+# Wait time: 5min (GPS jitter, quick trip to the car and back)
+# Wartezeit: 5min (GPS-Jitter, kurz zum Auto und zurueck)
+# Action: Turn off everything relevant, heating to ECO
+# Aktion: Alles relevante ausschalten, Heizung auf ECO
+#
+# IMPORTANT: Uses zone.home instead of individual person entities
+# WICHTIG: Nutzt zone.home statt einzelner person-Entities
+# → works automatically with any number of persons
+# → funktioniert automatisch mit beliebig vielen Personen
+
+# ── Automations ──────────────────────────────────────────────────────
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  # ═══════ Last person leaves: All off ═══════
+  # ═══════ Letzte Person geht: Alles aus ═══════
+  - id: lia_all_off_departure
+    alias: "Haus — Alles aus bei Abwesenheit"
+    description: "Lichter, Medien und nicht-essentielle Geraete ausschalten wenn niemand zu Hause"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: zone.home
+        below: 1
+        for:
+          minutes: 5  # DEPLOY: departure delay (GPS stabilization)
+    conditions: []
+    actions:
+      # ── Lights off ──
+      # ── Lichter aus ──
+      - action: light.turn_off
+        target:
+          entity_id:
+            - light.wohnzimmer
+            - light.kueche
+            - light.flur
+            - light.bad
+            - light.schlafzimmer
+            # DEPLOY: Claude fuellt alle Lichter ein
+        data:
+          transition: 5
+
+      # ── Media off ──
+      # ── Medien aus ──
+      - action: media_player.turn_off
+        target:
+          entity_id:
+            - media_player.wohnzimmer_tv
+            # DEPLOY: Claude fuellt alle Media Player ein
+
+      # ── Heating to ECO (not off — frost protection!) ──
+      # ── Heizung auf ECO (nicht aus — Frostschutz!) ──
+      # OPTIONAL: Only if no heating FSM exists
+      # OPTIONAL: Nur wenn keine Heizungs-FSM vorhanden
+      # (FSM detects AWAY via person entity itself)
+      # (FSM erkennt AWAY ueber person-Entitaet selbst)
+      # - action: climate.set_preset_mode
+      #   target:
+      #     entity_id:
+      #       - climate.wohnzimmer
+      #   data:
+      #     preset_mode: eco
+
+      # ── Non-essential outlets off ──
+      # ── Nicht-essentielle Steckdosen aus ──
+      # OPTIONAL: e.g. coffee machine, entertainment
+      # OPTIONAL: z.B. Kaffeemaschine, Entertainment
+      # - action: switch.turn_off
+      #   target:
+      #     entity_id:
+      #       - switch.kaffeemaschine
+      #       - switch.entertainment_center
+
+      # ── Notification ──
+      - action: persistent_notification.create
+        data:
+          title: "🏠 Niemand zu Hause"
+          message: >-
+            Alle Lichter und Medien ausgeschaltet.
+            {% if states('zone.home') | int(0) == 0 %}Keine Person zu Hause.{% endif %}
+          notification_id: lia_all_off_departure
+      # OPTIONAL: Mobile Push
+      # - action: notify.mobile_app_andy  # DEPLOY
+      #   data:
+      #     title: "Haus verlassen"
+      #     message: "Alles ausgeschaltet. Heizung auf ECO."
+
+  # ═══════ First person arrives: Welcome ═══════
+  # ═══════ Erste Person kommt: Willkommen ═══════
+  - id: lia_welcome_arrival
+    alias: "Haus — Willkommen zurueck"
+    description: "Eingangsbereich Licht an wenn jemand nach Hause kommt"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: zone.home
+        above: 0
+    conditions:
+      # Only when it's dark (light only needed in the dark)
+      # Nur wenn es dunkel ist (Licht nur im Dunkeln noetig)
+      - condition: sun
+        after: sunset
+        after_offset: "-00:30:00"  # 30min vor Sonnenuntergang
+    actions:
+      # Entry area light on
+      # Eingangsbereich Licht an
+      - action: light.turn_on
+        target:
+          entity_id:
+            - light.flur  # DEPLOY: Eingangsbereich
+        data:
+          brightness_pct: 80
+          color_temp_kelvin: 4000
+
+      # Remove notification
+      # Notification entfernen
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: lia_all_off_departure

@@ -1,0 +1,39 @@
+# INFO: LIA Muster — Taupunkt-Berechnung (Magnus-Formel)
+# INFO: Domain: helper
+# INFO: Level: Infrastruktur (kein Automations-Level)
+# INFO: Pattern: T + RH → Taupunkt via Magnus-Tetens
+# INFO: Prerequisite: sensor.temperature + sensor.humidity im selben Raum
+#
+# Magnus-Tetens Formel:
+#   gamma(T, RH) = ln(RH/100) + (17.625 * T) / (243.04 + T)
+#   Td = (243.04 * gamma) / (17.625 - gamma)
+#
+# Accuracy: ±0.35°C in range -40 to 50°C
+# No HACS dependency (replaces thermal_comfort for this purpose)
+# Genauigkeit: ±0.35°C im Bereich -40 bis 50°C
+# Keine HACS-Dependency (ersetzt thermal_comfort fuer diesen Zweck)
+
+template:
+  - sensor:
+      - name: "Keller Taupunkt"  # DEPLOY: room name + " Taupunkt"
+        unique_id: lia_keller_dewpoint  # DEPLOY: lia_XX_RAUM_dewpoint
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        icon: mdi:thermometer-water
+        state: >-
+          {% set t = states('sensor.keller_temperatur') | float(none) %}
+          {% set rh = states('sensor.keller_luftfeuchte') | float(none) %}
+          {# DEPLOY: temperature + humidity sensor entities #}
+          {% if t is not none and rh is not none and rh > 0 %}
+            {% set a = 17.625 %}
+            {% set b = 243.04 %}
+            {% set gamma = (rh / 100) | log + (a * t) / (b + t) %}
+            {{ ((b * gamma) / (a - gamma)) | round(1) }}
+          {% else %}
+            unavailable
+          {% endif %}
+        availability: >-
+          {{ states('sensor.keller_temperatur') not in ['unavailable', 'unknown']
+             and states('sensor.keller_luftfeuchte') not in ['unavailable', 'unknown'] }}
+          {# DEPLOY: match sensor entities above #}

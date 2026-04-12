@@ -1,0 +1,53 @@
+# INFO: LIA Muster — Markisen/Rollladen Wetterschutz
+# INFO: Domain: cover
+# INFO: Level: L0
+# INFO: Pattern: Wind > threshold OR Rain → sofort einfahren, KEIN Auto-Ausfahren
+# INFO: Prerequisite: cover entity, wind/rain sensor
+#
+# Safety automation: protects awnings/exterior blinds from storm damage.
+# Only retracts — NEVER extends automatically (user decision).
+# Sicherheitsautomation: Schuetzt Markisen/Aussenrollos vor Sturmschaeden.
+# Faehrt NUR ein — NIE automatisch aus (Nutzer-Entscheidung).
+
+automation:
+  - id: lia_terrasse_wetterschutz  # DEPLOY: lia_XX_BEREICH_wetterschutz
+    alias: "Terrasse — Markise Wetterschutz"  # DEPLOY: area name
+    description: "Markise einfahren bei Wind oder Regen"
+    mode: single
+    triggers:
+      # Wind above threshold
+      # Wind ueber Schwelle
+      - trigger: numeric_state
+        entity_id: sensor.wind_geschwindigkeit  # DEPLOY: wind sensor
+        above: 40  # DEPLOY: wind threshold (km/h, 40 = maessiger Wind)
+        # INFO: KEIN for: bei Wind — Boe reicht fuer Schaden!
+        id: wind
+      # Rain detected
+      # Regen erkannt
+      - trigger: state
+        entity_id: binary_sensor.regen  # DEPLOY: rain sensor
+        to: "on"
+        id: rain
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      # Only when awning is not already retracted
+      # Nur wenn Markise nicht schon eingefahren
+      - condition: numeric_state
+        entity_id: cover.terrasse_markise  # DEPLOY: cover entity
+        attribute: current_position
+        above: 5  # INFO: > 5% = nicht komplett eingefahren
+    actions:
+      - action: cover.close_cover
+        target:
+          entity_id: cover.terrasse_markise  # DEPLOY: cover entity
+      - action: persistent_notification.create
+        data:
+          title: "🌧️ Wetterschutz aktiv"
+          message: >-
+            Markise eingefahren wegen {{ 'Wind' if trigger.id == 'wind' else 'Regen' }}.
+            {% if trigger.id == 'wind' %}
+            Windgeschwindigkeit: {{ states('sensor.wind_geschwindigkeit') }} km/h
+            {% endif %}
+          notification_id: lia_weather_protect

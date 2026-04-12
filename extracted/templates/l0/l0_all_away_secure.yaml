@@ -1,0 +1,50 @@
+# L0 — Alle weg — Haus sichern
+# lily-agent · CLAUDE_PRESENCE.md Pattern P2
+#
+# Platzhalter:
+#   <vacancy_minutes>  — Minuten bis "wirklich weg" (Default: 5)
+#
+# Hinweise:
+#   - for: 5min verhindert GPS-Jitter-Fehlauslösung (AP-P03)
+#   - input_boolean.gaeste_modus als Guard (AP-P08)
+
+alias: "Alle weg — Haus sichern"
+description: "Licht aus, Heizung Eco, Alarm scharf wenn alle Personen weg"
+mode: single
+trigger:
+  - trigger: template
+    value_template: >
+      {{ states.person
+         | selectattr('state', 'eq', 'home')
+         | list | count == 0 }}
+    for:
+      minutes: <vacancy_minutes>
+condition:
+  - condition: state
+    entity_id: input_boolean.gaeste_modus
+    state: "off"
+action:
+  # ⚠️ WARNUNG: Alle Lichter und Geräte im Haus schalten sich aus.
+  # Heizung wechselt in Eco-Modus. Alarm wird scharfgestellt.
+  - parallel:
+      - action: light.turn_off
+        target:
+          entity_id: all
+      - action: climate.set_preset_mode
+        target:
+          entity_id: all
+        data:
+          preset_mode: away
+      - action: media_player.turn_off
+        target:
+          entity_id: all
+      # Alarm scharfschalten (optional, auskommentieren wenn kein Alarm)
+      # - action: alarm_control_panel.alarm_arm_away
+      #   target:
+      #     entity_id: alarm_control_panel.haus_alarm
+
+# --- Helper ---
+# input_boolean:
+#   gaeste_modus:
+#     name: "Gäste da"
+#     icon: mdi:account-group

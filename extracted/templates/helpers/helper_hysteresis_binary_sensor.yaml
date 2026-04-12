@@ -1,0 +1,35 @@
+# Helper — Hysterese Binary-Sensor (Dual-Schwelle)
+# lily-agent
+#
+# Verhindert Flapping bei schwankenden Sensorwerten.
+# ON wenn Wert > upper_threshold, OFF wenn Wert < lower_threshold.
+# Zwischen den Schwellen: behält vorherigen Zustand.
+#
+# Platzhalter:
+#   <source_sensor>    — sensor.wohnzimmer_helligkeit
+#   <name>             — "Wohnzimmer Helligkeit Hysterese"
+#   <unique_id>        — wohnzimmer_helligkeit_hysterese
+#   <upper_threshold>  — Obere Schwelle (z.B. 15000 Lux)
+#   <lower_threshold>  — Untere Schwelle (z.B. 10000 Lux)
+#
+# Beispiel Beschattung: upper=15000, lower=10000
+#   → AN bei 15000+ Lux, AUS erst unter 10000 Lux
+#   → Wolkenlücken zwischen 10000-15000 werden ignoriert
+
+template:
+  - binary_sensor:
+      - name: "<name>"
+        unique_id: <unique_id>
+        state: >
+          {% set val = states('<source_sensor>') | float(none) %}
+          {% if val is none %}
+            {{ this.state | default('off') }}
+          {% elif val > <upper_threshold> %}
+            on
+          {% elif val < <lower_threshold> %}
+            off
+          {% else %}
+            {{ this.state | default('off') }}
+          {% endif %}
+        availability: >
+          {{ states('<source_sensor>') not in ['unavailable', 'unknown'] }}

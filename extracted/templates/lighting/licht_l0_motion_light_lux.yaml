@@ -1,0 +1,92 @@
+# INFO: LIA Muster — Bewegungslicht L0 mit Lux-Gate + Tag/Nacht
+# INFO: Domain: licht
+# INFO: Level: L0
+# INFO: Community-Equivalent: Sensor Light (Blacky, 566k Views) — vereinfacht
+# INFO: Pattern: Motion on + Lux low → Light on (brightness by time) → Wait → off
+# INFO: Prerequisite: binary_sensor motion + sensor illuminance + light
+
+automation:
+  - id: lia_05_bad_motion_light_lux    # DEPLOY: lia_XX_RAUM_motion_light_lux
+    alias: "05 Bad — Bewegungslicht Lux"  # DEPLOY: room name
+    description: "Licht bei Bewegung + Dunkelheit, Tag/Nacht-Profil"
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.bad_bewegung  # DEPLOY: motion sensor
+        to: "on"
+        id: motion_on
+        not_from:
+          - unavailable
+          - unknown
+      - trigger: state
+        entity_id: binary_sensor.bad_bewegung  # DEPLOY: motion sensor
+        to: "off"
+        id: motion_off
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - choose:
+          # ── Motion ON: Check lux, turn on light ────────────────
+          # ── Motion ON: Lux pruefen, Licht einschalten ─────────
+          - conditions:
+              - condition: trigger
+                id: motion_on
+              - condition: numeric_state
+                entity_id: sensor.bad_lux  # DEPLOY: illuminance sensor
+                below: 40                  # DEPLOY: lux_on threshold
+            sequence:
+              - action: light.turn_on
+                target:
+                  entity_id: light.bad_decke  # DEPLOY: light entity
+                data:
+                  # Day/night profile via template
+                  # Tag/Nacht-Profil via Template
+                  brightness_pct: >-
+                    {% if now().hour >= 22 or now().hour < 6 %}
+                      30
+                    {% else %}
+                      100
+                    {% endif %}
+                  # DEPLOY: night hours (22-06), brightness day/night
+                  color_temp_kelvin: >-
+                    {% if now().hour >= 22 or now().hour < 6 %}
+                      2700
+                    {% else %}
+                      4000
+                    {% endif %}
+
+          # ── Motion OFF: Wait, then turn off ───────────────────
+          # ── Motion OFF: Warten, dann ausschalten ──────────────
+          - conditions:
+              - condition: trigger
+                id: motion_off
+              - condition: state
+                entity_id: light.bad_decke  # DEPLOY: light entity
+                state: "on"
+            sequence:
+              - delay:
+                  seconds: 30  # DEPLOY: grace time after last motion
+              # Race guard: Motion may have returned during delay
+              # Race-Guard: Motion koennte waehrend delay zurueckgekehrt sein
+              - condition: state
+                entity_id: binary_sensor.bad_bewegung  # DEPLOY: same motion sensor
+                state: "off"
+              # Re-check if light is still on (could be manually off)
+              # Nochmal pruefen ob Licht noch an (koennte manuell aus sein)
+              - condition: state
+                entity_id: light.bad_decke  # DEPLOY: light entity
+                state: "on"
+              # OPTIONAL: Dim-before-off (auskommentieren wenn nicht gewuenscht)
+              # - action: light.turn_on
+              #   target:
+              #     entity_id: light.bad_decke
+              #   data:
+              #     brightness_pct: 10
+              #     transition: 3
+              # - delay:
+              #     seconds: 5
+              - action: light.turn_off
+                target:
+                  entity_id: light.bad_decke  # DEPLOY: light entity

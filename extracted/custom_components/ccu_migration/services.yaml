@@ -1,0 +1,41 @@
+save_selection:
+  name: Save Migration Selection
+  description: Speichert die User-Auswahl welche CCU-Programme migriert werden sollen.
+  fields:
+    system_id:
+      name: System ID
+      description: ID der CCU-Instanz (entry_id aus homematicip_local)
+      required: true
+      selector:
+        text:
+    selection:
+      name: Selection
+      description: Liste der ausgewählten Programm-IDs
+      required: true
+      selector:
+        object:
+
+get_state:
+  name: Get Migration State
+  description: Gibt den aktuellen Migrationsstatus zurück.
+
+save_user_note:
+  name: Save User Note
+  description: Speichert eine User-Notiz zu einem CCU-Programm.
+  fields:
+    system_id:
+      name: System ID
+      required: true
+      selector:
+        text:
+    program_id:
+      name: Program ID
+      required: true
+      selector:
+        text:
+    note:
+      name: Note
+      description: Notiz des Users
+      required: true
+      selector:
+        text:

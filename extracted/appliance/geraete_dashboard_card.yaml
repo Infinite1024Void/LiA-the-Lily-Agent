@@ -1,0 +1,88 @@
+# INFO: LIA Dashboard Card — Geraete-Zustandsmaschine
+# INFO: Domain: geraete
+# INFO: Prerequisite: geraete_l1_appliance_fsm.yaml deployed
+# INFO: Zeigt: FSM State, Power, Timer, Benachrichtigungs-Status
+
+# INFO: NOTE: Tile Card 'color' does NOT support Jinja2 natively.
+# INFO:   Templates show LOGIC — Claude adapts at deployment.
+# INFO: HINWEIS: Tile Card 'color' unterstuetzt KEIN Jinja2 nativ.
+# INFO:   Templates zeigen LOGIK — Claude passt beim Deployment an.
+
+type: grid
+columns: 1
+square: false
+cards:
+  # ── Title ──────────────────────────────────────────────────────────
+  # ── Titel ──────────────────────────────────────────────────────────
+  - type: markdown
+    content: "## Waschmaschine"  # DEPLOY: Geraetename
+
+  # ── FSM State ──────────────────────────────────────────────────────
+  - type: tile
+    entity: input_select.lia_waschmaschine_state  # DEPLOY: match FSM helper
+    name: "Status"
+    color: >-
+      {% set s = states('input_select.lia_waschmaschine_state') %}
+      {% if s == 'running' %}green
+      {% elif s == 'paused' %}amber
+      {% elif s == 'finishing' %}orange
+      {% elif s == 'done' %}blue
+      {% elif s == 'unplugged' %}red
+      {% else %}grey{% endif %}
+
+  # ── Power sensor ───────────────────────────────────────────────────
+  # ── Power-Sensor ───────────────────────────────────────────────────
+  - type: tile
+    entity: sensor.waschmaschine_power  # DEPLOY: power sensor (W)
+    name: "Leistung"
+    icon: mdi:flash
+    color: >-
+      {% set p = states('sensor.waschmaschine_power') | float(0) %}
+      {% if p > 100 %}green
+      {% elif p > 10 %}amber
+      {% else %}grey{% endif %}
+
+  # ── Finish timer (only visible when FINISHING) ─────────────────────
+  # ── Finish-Timer (nur sichtbar wenn FINISHING) ─────────────────────
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_select.lia_waschmaschine_state  # DEPLOY
+        state: finishing
+    card:
+      type: tile
+      entity: timer.lia_waschmaschine_finish_delay  # DEPLOY: match timer
+      name: "Fertig in..."
+      icon: mdi:timer-sand
+
+  # ── Done-Reset timer (only visible when DONE) ─────────────────────
+  # ── Done-Reset Timer (nur sichtbar wenn DONE) ─────────────────────
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_select.lia_waschmaschine_state  # DEPLOY
+        state: done
+    card:
+      type: tile
+      entity: timer.lia_waschmaschine_done_reset  # DEPLOY: match timer
+      name: "Auto-Reset in..."
+      icon: mdi:timer-refresh
+
+  # ── Notification status ────────────────────────────────────────────
+  # ── Benachrichtigungs-Status ───────────────────────────────────────
+  - type: tile
+    entity: input_boolean.lia_waschmaschine_notified  # DEPLOY
+    name: "Benachrichtigt"
+    icon: mdi:bell-check
+
+  # ── DONE notice ────────────────────────────────────────────────────
+  # ── DONE Hinweis ───────────────────────────────────────────────────
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_select.lia_waschmaschine_state  # DEPLOY
+        state: done
+    card:
+      type: markdown
+      content: >-
+        **Fertig!** Waesche kann rausgenommen werden.

@@ -1,0 +1,67 @@
+# INFO: LIA Muster — Rauchmelder/Feuer Critical Alarm
+# INFO: Domain: sicherheit
+# INFO: Level: L0
+# INFO: Pattern: Smoke/Fire sensor on → SOFORT → Critical Notification + Safety Actions
+# INFO: Prerequisite: binary_sensor mit device_class smoke/gas/heat
+#
+# Highest priority — like water leak, but with additional safety actions.
+# Hoechste Prioritaet — wie Wasserleck, aber mit zusaetzlichen Safety-Actions.
+
+automation:
+  - id: lia_rauchmelder_alarm
+    alias: "Rauchmelder — Critical Alarm"
+    description: "Sofortige Warnung + Safety-Actions bei Rauch/Feuer"
+    mode: parallel
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id:
+          - binary_sensor.kueche_rauch     # DEPLOY: alle Rauchmelder
+          - binary_sensor.flur_rauch        # DEPLOY
+          - binary_sensor.keller_rauch      # DEPLOY
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - parallel:
+          - sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "🔥 RAUCH/FEUER ERKANNT"
+                  message: >-
+                    {{ trigger.to_state.attributes.friendly_name }}
+                    hat Rauch erkannt! Sofort pruefen!
+                    Raum: {{ area_name(trigger.entity_id) | default('Unbekannt') }}
+                  notification_id: lia_smoke_alarm
+          - sequence:
+              - action: notify.mobile_app_andy  # DEPLOY: notification target
+                data:
+                  title: "🔥 RAUCH/FEUER"
+                  message: >-
+                    {{ trigger.to_state.attributes.friendly_name }}
+                    — {{ area_name(trigger.entity_id) | default('') }}
+                  data:
+                    push:
+                      sound:
+                        name: default
+                        critical: 1
+                        volume: 1.0
+                    priority: high
+                    ttl: 0
+                    channel: alarm_stream
+          # OPTIONAL: Turn on all lights (illuminate escape routes)
+          # OPTIONAL: Alle Lichter an (Fluchtweg beleuchten)
+          - sequence:
+              - action: light.turn_on
+                target:
+                  entity_id: all
+                data:
+                  brightness_pct: 100
+          # OPTIONAL: HVAC off (prevents smoke distribution via ventilation)
+          # OPTIONAL: HVAC aus (verhindert Rauchverteilung durch Lueftung)
+          # - sequence:
+          #     - action: climate.turn_off
+          #       target:
+          #         entity_id: all

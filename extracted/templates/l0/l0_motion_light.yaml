@@ -1,0 +1,99 @@
+# l0_motion_light.yaml
+# L0 — Bewegungslicht Split AN/AUS (PIR oder mmWave)
+# Einfachste Lichtsteuerung ohne Zustand, Timer-Entity oder Override
+#
+# ANPASSEN:
+#   XX    → Raumkuerzel (01, 02, 04 ...)
+#   RAUM  → Raumname (Flur, Kueche ...)
+#   <sensor_entity>   → binary_sensor Bewegungsmelder
+#   <light_entity>    → Licht-Entity (oder Liste: [light.a, light.b])
+#   grace_sec         → Sensor-Totzeit + 60s (siehe Tabelle unten)
+#
+# grace_sec Empfehlung nach Sensor-Typ:
+#   PIR-Sensoren:
+#     Aqara P1 (Default 30s):       90    (30+60)
+#     Aqara P1 (konfiguriert 5s):   65    (5+60)
+#     Aqara P2 (Thread/Matter):     120   (60+60)
+#     Hue SML003/SML004:            70    (10+60)
+#     SONOFF SNZB-03(P):            120   (60+60)
+#     IKEA TRADFRI E1745:           150   (90+60 — 90s HW-Minimum!)
+#     HmIP-SMI55/SPI:               300   (240+60)
+#     Shelly Motion:                120   (Default 60+60, konfigurierbar)
+#   mmWave-Sensoren (durchgehend "on" bei Anwesenheit):
+#     Aqara FP2:                    120   (60+60)
+#     Aqara FP1:                    120   (60+60)
+#     SONOFF SNZB-06P:              90    (30+60, konfigurierbar)
+#     Everything Presence One/Pro:  90    (30+60)
+#     Apollo MTR-1/MSR-2:           90    (30+60)
+#
+# WICHTIG mmWave: Sensor bleibt "on" solange Person im Raum sitzt.
+#   for: grace_sec zaehlt erst ab dem tatsaechlichen "off"-Event.
+#   Grace kann bei mmWave kuerzer sein als bei PIR.
+#
+# WICHTIG IKEA TRADFRI: 90s Hardware-Blindzeit nach "off"-Event!
+#   Sensor ignoriert Bewegung fuer 90s, egal was konfiguriert ist.
+#   Grace unter 150s fuehrt zu "Licht geht aus obwohl Person im Raum".
+#
+# OPTIONAL — Lux-Guard (eine Variante waehlen, Rest loeschen):
+#   Variante A: <lux_entity> + lux_threshold (z.B. sensor.flur_lux, 40)
+#   Variante B: sun.sun below_horizon (kein Sensor noetig)
+#   Variante C: kein Guard (Keller, Garage, fensterlose Raeume)
+#
+# Entity-Naming nach Integration:
+#   Z2M:     binary_sensor.DEVICE_occupancy  (Aqara, SONOFF, IKEA)
+#   ZHA:     binary_sensor.DEVICE_occupancy / _iaszone
+#   Hue:     binary_sensor.DEVICE_motion
+#   HmIP:    binary_sensor.DEVICE_motion
+#   ESPHome: binary_sensor.DEVICE_occupancy  (konfigurierbar)
+#   Shelly:  binary_sensor.DEVICE_motion
+#
+# Migration: L0 → L2 (AP-13 Konsolidierung + input_select + timer)
+# smarthomelily | GNU GPL v3
+
+# --- AN ---
+- id: "l0_XX_RAUM_light_on"
+  alias: "XX RAUM Licht AN (Bewegung)"
+  description: "L0 Split AN — Bewegung erkannt → Licht an"
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: <sensor_entity>
+      to: "on"
+      not_from:
+        - unavailable
+        - unknown
+  conditions:
+    # ── Variante A: Lux-Sensor ──
+    # - condition: numeric_state
+    #   entity_id: <lux_entity>
+    #   below: lux_threshold
+    # ── Variante B: Sun (kein Sensor noetig) ──
+    # - condition: state
+    #   entity_id: sun.sun
+    #   state: below_horizon
+    # ── Variante C: kein Guard (Default — immer an) ──
+    []
+  actions:
+    - action: light.turn_on
+      target:
+        entity_id: <light_entity>
+
+# --- AUS ---
+- id: "l0_XX_RAUM_light_off"
+  alias: "XX RAUM Licht AUS (Bewegung)"
+  description: "L0 Split AUS — keine Bewegung fuer grace_sec → Licht aus"
+  mode: restart
+  triggers:
+    - trigger: state
+      entity_id: <sensor_entity>
+      to: "off"
+      not_from:
+        - unavailable
+        - unknown
+      for:
+        seconds: grace_sec
+  conditions: []
+  actions:
+    - action: light.turn_off
+      target:
+        entity_id: <light_entity>

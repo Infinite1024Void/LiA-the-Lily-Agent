@@ -1,0 +1,5 @@
+# HmIP radiator comfort scaffold
+packages:
+  lia_hmip_radiator:
+    homeassistant:
+      customize: {}

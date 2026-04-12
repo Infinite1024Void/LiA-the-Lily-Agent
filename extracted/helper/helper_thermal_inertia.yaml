@@ -1,0 +1,94 @@
+# INFO: LIA Muster — Thermische Traegheit messen (CG-reviewed)
+# INFO: Domain: helper / heizung
+# INFO: Level: Infrastruktur
+# INFO: CG-Fix: valve_position statt climate.state, 60min Fenster, Aussentemp-Bins
+# INFO: Prerequisite: sensor.temperature (Raum), climate, helper_heating_degree_days
+#
+# Measures heating and cooling rate PER OUTDOOR TEMPERATURE BIN.
+# Rate is only measured when heating is ACTUALLY running (valve_position > 0)
+# Misst Aufheiz- und Abkuehlrate PRO AUSSENTEMPERATUR-BIN.
+# Rate wird nur gemessen wenn Heizung WIRKLICH laeuft (valve_position > 0)
+
+# ── Derivative + statistics (platform-based sensors) ────────────────
+# ── Derivative + Statistik (platform-basierte Sensoren) ─────────────
+sensor:
+  - platform: derivative
+    name: "Wohnzimmer Temp Aenderung"  # DEPLOY: Raum
+    source: sensor.wohnzimmer_temperatur  # DEPLOY: temperature sensor
+    unit_time: h
+    time_window:
+      minutes: 60  # CG: 60min fuer FBH-Traegheit (nicht 30min)
+    round: 2
+
+  # ── 7-day statistics ──
+  # ── 7-Tage Statistik ──
+  - platform: statistics
+    name: "Wohnzimmer Aufheizrate 7d"  # DEPLOY
+    entity_id: sensor.wohnzimmer_aufheizrate  # DEPLOY
+    state_characteristic: mean
+    sampling_size: 500
+    max_age:
+      days: 7
+
+  - platform: statistics
+    name: "Wohnzimmer Abkuehlrate 7d"  # DEPLOY
+    entity_id: sensor.wohnzimmer_abkuehlrate  # DEPLOY
+    state_characteristic: mean
+    sampling_size: 500
+    max_age:
+      days: 7
+
+# ── Template sensors (heating/cooling rate + lead time) ─────────────
+# ── Template-Sensoren (Aufheiz-/Abkuehlrate + Vorlaufzeit) ──────────
+template:
+  - sensor:
+      - name: "Wohnzimmer Aufheizrate"  # DEPLOY
+        unique_id: lia_wohnzimmer_heating_rate  # DEPLOY
+        unit_of_measurement: "°C/h"
+        icon: mdi:thermometer-chevron-up
+        state_class: measurement
+        state: >-
+          {% set rate = states('sensor.wohnzimmer_temp_aenderung') | float(0) %}
+          {% set valve = state_attr('climate.wohnzimmer', 'valve_position') | float(none) %}
+          {% set hvac = state_attr('climate.wohnzimmer', 'hvac_action') | default('off') %}
+          {# DEPLOY: climate entity #}
+          {% set is_heating = (valve is not none and valve > 0) or (hvac == 'heating') %}
+          {% if is_heating and rate > 0 %}{{ rate | round(2) }}{% else %}0{% endif %}
+        attributes:
+          bin: "{{ states('sensor.aussen_temperatur_bin') }}"
+          outdoor: "{{ states('sensor.aussen_temperatur') | float(0) }}"
+
+      - name: "Wohnzimmer Abkuehlrate"  # DEPLOY
+        unique_id: lia_wohnzimmer_cooling_rate  # DEPLOY
+        unit_of_measurement: "°C/h"
+        icon: mdi:thermometer-chevron-down
+        state_class: measurement
+        state: >-
+          {% set rate = states('sensor.wohnzimmer_temp_aenderung') | float(0) %}
+          {% set valve = state_attr('climate.wohnzimmer', 'valve_position') | float(none) %}
+          {% set hvac = state_attr('climate.wohnzimmer', 'hvac_action') | default('off') %}
+          {% set is_idle = (valve is not none and valve == 0) or (hvac in ['idle', 'off']) %}
+          {% if is_idle and rate < 0 %}{{ (rate | abs) | round(2) }}{% else %}0{% endif %}
+        attributes:
+          bin: "{{ states('sensor.aussen_temperatur_bin') }}"
+          outdoor: "{{ states('sensor.aussen_temperatur') | float(0) }}"
+
+      # ── Lead time (minutes until target temperature) ──
+      # ── Vorlaufzeit (Minuten bis Zieltemperatur) ──
+      - name: "Wohnzimmer Vorlaufzeit"  # DEPLOY
+        unique_id: lia_wohnzimmer_preheat_min  # DEPLOY
+        unit_of_measurement: "min"
+        icon: mdi:clock-start
+        state: >-
+          {% set rate = states('sensor.wohnzimmer_aufheizrate_7d') | float(0) %}
+          {% set current = states('sensor.wohnzimmer_temperatur') | float(20) %}
+          {% set target = state_attr('climate.wohnzimmer', 'temperature') | float(21) %}
+          {% set delta = target - current %}
+          {% if rate > 0.01 and delta > 0 %}
+            {{ ((delta / rate) * 60) | round(0) }}
+          {% elif delta <= 0 %}0
+          {% else %}unknown{% endif %}
+        attributes:
+          rate: "{{ states('sensor.wohnzimmer_aufheizrate_7d') }}"
+          delta: "{{ (state_attr('climate.wohnzimmer', 'temperature') | float(21) - states('sensor.wohnzimmer_temperatur') | float(20)) | round(1) }}"
+          bin: "{{ states('sensor.aussen_temperatur_bin') }}"

@@ -1,0 +1,311 @@
+# INFO: LIA Muster — House Mode Reactor (Inter-FSM Bruecke)
+# INFO: Domain: logik
+# INFO: Level: L1 (reagiert auf input_select State Machine)
+# INFO: Pattern: house_mode aendert sich → Domain-FSMs und Aktoren reagieren
+# INFO: Prerequisite: anwesenheit_l1_house_mode_fsm.yaml (input_select.lia_house_mode)
+#
+# Central bridge between house mode and all domain FSMs.
+# Zentrale Bruecke zwischen Haus-Modus und allen Domain-FSMs.
+# Reagiert auf Transitions von input_select.lia_house_mode und
+# setzt die passenden Zielzustaende fuer Heizung, Alarm, Licht, Cover.
+#
+# No own state — purely reactive. The house mode IS the state.
+# Kein eigener State — rein reaktiv. Der Haus-Modus IST der State.
+#
+# Reaction matrix:
+# Reaktionsmatrix:
+#   away     → Heizungen ECO, Alarm armed_away, Lichter aus
+#   home     → Heizungen nach Schedule, Alarm disarmed
+#   sleep    → Nachtlicht, Heizung ECO, Alarm armed_home
+#   vacation → Urlaubssimulation, Alarm armed_away, Heizung Frost
+#   guest    → wie home (Alarm bleibt disarmed)
+
+# ── Automation: House Mode → Domain-Aktionen ────────────────────────
+timer:
+  lia_house_mode_reactor_startup:
+    duration: "00:00:30"  # DEPLOY: startup delay for entity init
+    restore: false
+
+automation:
+  # ═══════════════════════════════════════════════════════════════════
+  # HA-RESTART — Reconciliation: aktuellen Modus erneut anwenden
+  # ═══════════════════════════════════════════════════════════════════
+  - id: lia_house_mode_reactor_reconcile
+    alias: "Haus-Modus — Reconciliation nach HA-Restart"
+    description: "Nach Restart aktuellen Modus erneut anwenden, damit Domain-FSMs konsistent sind"
+    mode: single
+    triggers:
+      - trigger: event
+        event_type: homeassistant_started
+    conditions: []
+    actions:
+      - action: timer.start
+        target:
+          entity_id: timer.lia_house_mode_reactor_startup
+      - wait_for_trigger:
+          - trigger: state
+            entity_id: timer.lia_house_mode_reactor_startup
+            from: active
+            to: idle
+        timeout: "00:01:00"
+        continue_on_timeout: true
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.lia_house_mode
+        data:
+          option: "{{ states('input_select.lia_house_mode') }}"
+
+  # ═══════════════════════════════════════════════════════════════════
+  # AWAY — Niemand zu Hause
+  # ═══════════════════════════════════════════════════════════════════
+  - id: lia_house_mode_reactor_away
+    alias: "Haus-Modus — Reaktion AWAY"
+    description: "Alle weg: Heizung ECO, Alarm scharf, Lichter aus"
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: state
+        entity_id: input_select.lia_house_mode
+        to: away
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      # ── Heating: All zones to ECO ──
+      # ── Heizung: Alle Zonen auf ECO ──
+      # DEPLOY: Fuer jede Heizzone einen Block hinzufuegen
+      - action: climate.set_temperature
+        target:
+          entity_id:
+            - climate.bad_heizung         # DEPLOY: alle climate entities
+            # - climate.wohnzimmer_heizung
+            # - climate.schlafzimmer_heizung
+        data:
+          temperature: 17  # DEPLOY: ECO-Temperatur (oder aus input_number lesen)
+
+      # ── Alarm: Arm (armed_away) ──
+      # ── Alarm: Scharf stellen (armed_away) ──
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.lia_alarm_arm_away  # DEPLOY: match alarm FSM trigger
+
+      # ── Lights: All off ──
+      # ── Lichter: Alles aus ──
+      - action: light.turn_off
+        target:
+          entity_id:
+            - light.bad_decke             # DEPLOY: alle relevanten Lichter
+            # - light.wohnzimmer_decke
+            # - light.flur_decke
+            # - light.kueche_decke
+
+      # ── Cover: Keine Aenderung bei AWAY ──
+      # INFO: Cover bleiben im aktuellen Zustand (Wind-/Frost-Schutz hat Prio)
+
+  # ═══════════════════════════════════════════════════════════════════
+  # HOME — Jemand da, wach
+  # ═══════════════════════════════════════════════════════════════════
+  - id: lia_house_mode_reactor_home
+    alias: "Haus-Modus — Reaktion HOME"
+    description: "Wieder da: Heizung nach Schedule, Alarm aus"
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: state
+        entity_id: input_select.lia_house_mode
+        to: home
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      # ── Alarm: Disarm ──
+      # ── Alarm: Entschaerfen ──
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.lia_alarm_disarm  # DEPLOY: match alarm FSM trigger
+
+      # ── Heating: Back to schedule ──
+      # ── Heizung: Zurueck nach Schedule ──
+      # INFO: Die Heizungs-FSMs reagieren selbst auf person.home via Trigger.
+      # Dieser Reactor gibt den expliziten Kick falls der FSM-Trigger
+      # durch Race Condition nicht greift.
+      - action: climate.set_temperature
+        target:
+          entity_id:
+            - climate.bad_heizung         # DEPLOY: alle climate entities
+            # - climate.wohnzimmer_heizung
+            # - climate.schlafzimmer_heizung
+        data:
+          # Schedule-abhaengig: Comfort wenn Schedule on, sonst ECO
+          temperature: >-
+            {% if is_state('schedule.heizung_bad', 'on') %}21
+            {% else %}17{% endif %}
+          # DEPLOY: schedule entity und Temperaturen anpassen
+
+      # ── Vacation simulation: Off (if still on) ──
+      # ── Urlaubssimulation: Aus (falls noch an) ──
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.lia_vacation_mode
+
+  # ═══════════════════════════════════════════════════════════════════
+  # SLEEP — Nachtmodus
+  # ═══════════════════════════════════════════════════════════════════
+  - id: lia_house_mode_reactor_sleep
+    alias: "Haus-Modus — Reaktion SLEEP"
+    description: "Nacht: Heizung ECO, Nachtlicht, Alarm armed_home"
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: state
+        entity_id: input_select.lia_house_mode
+        to: sleep
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      # ── Heating: All zones to ECO (night setback) ──
+      # ── Heizung: Alle Zonen auf ECO (Nachtabsenkung) ──
+      - action: climate.set_temperature
+        target:
+          entity_id:
+            - climate.bad_heizung         # DEPLOY: alle climate entities
+            # - climate.wohnzimmer_heizung
+            # - climate.schlafzimmer_heizung
+        data:
+          temperature: 17  # DEPLOY: Nacht-ECO-Temperatur
+
+      # ── Alarm: armed_home (perimeter active, entry not) ──
+      # ── Alarm: armed_home (Perimeter aktiv, Entry nicht) ──
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.lia_alarm_arm_home  # DEPLOY: match alarm FSM trigger
+
+      # ── Lights: Main light off, night light on ──
+      # ── Lichter: Hauptlicht aus, Nachtlicht an ──
+      - action: light.turn_off
+        target:
+          entity_id:
+            - light.bad_decke             # DEPLOY: Hauptlichter
+            # - light.wohnzimmer_decke
+            # - light.kueche_decke
+      # OPTIONAL: Nachtlicht dimmen
+      # - action: light.turn_on
+      #   target:
+      #     entity_id: light.flur_nachtlicht  # DEPLOY: Nachtlicht-Entity
+      #   data:
+      #     brightness_pct: 5
+      #     color_temp_kelvin: 2200  # INFO: Warmweiss fuer Nacht
+
+      # ── Cover: Nacht-Position (nur wenn kein Frostschutz aktiv) ──
+      - if:
+          - condition: state
+            entity_id: input_boolean.lia_cover_frost_protect_engaged
+            state: "off"
+        then:
+          - action: cover.set_cover_position
+            target:
+              entity_id:
+                - cover.wohnzimmer_rollladen  # DEPLOY: alle Cover fuer Nachtmodus
+                # - cover.schlafzimmer_rollladen
+            data:
+              position: 0  # INFO: Komplett zu (Verdunkelung)
+      # INFO: Bei aktivem Frostschutz bleibt der 5%-Spalt (Kondenswasser)
+
+  # ═══════════════════════════════════════════════════════════════════
+  # VACATION — Urlaubsmodus
+  # ═══════════════════════════════════════════════════════════════════
+  - id: lia_house_mode_reactor_vacation
+    alias: "Haus-Modus — Reaktion VACATION"
+    description: "Urlaub: Frostschutz, Alarm armed_away, Simulation an"
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: state
+        entity_id: input_select.lia_house_mode
+        to: vacation
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      # ── Heating: Frost protection (minimal) ──
+      # ── Heizung: Frostschutz (minimal) ──
+      - action: climate.set_temperature
+        target:
+          entity_id:
+            - climate.bad_heizung         # DEPLOY: alle climate entities
+            # - climate.wohnzimmer_heizung
+            # - climate.schlafzimmer_heizung
+        data:
+          temperature: 5  # INFO: Frostschutz-Temperatur
+
+      # ── Alarm: Fully armed (armed_away) ──
+      # ── Alarm: Voll scharf (armed_away) ──
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.lia_alarm_arm_away  # DEPLOY: match alarm FSM trigger
+
+      # ── Lights: All off (simulation takes over) ──
+      # ── Lichter: Alles aus (Simulation uebernimmt) ──
+      - action: light.turn_off
+        target:
+          entity_id:
+            - light.bad_decke             # DEPLOY: alle Lichter
+            # - light.wohnzimmer_decke
+            # - light.flur_decke
+
+      # ── Vacation simulation: Enable ──
+      # ── Urlaubssimulation: Einschalten ──
+      # PREREQUISITE: licht_l0_vacation_replay.yaml muss deployed sein
+      # INFO: Die Simulation reagiert auf input_boolean.lia_vacation_mode
+      #       das bereits vom House Mode FSM gesetzt wurde.
+      #       Hier nur sicherstellen, dass es wirklich an ist.
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.lia_vacation_mode
+
+      # ── Cover: Simulation (taeglich oeffnen/schliessen) ──
+      # INFO: Cover-Verhalten im Urlaub haengt vom Cover-FSM ab.
+      # Der Cover-FSM arbeitet weiter nach Sonnenstand — das reicht.
+      # Kein zusaetzlicher Override noetig.
+
+  # ═══════════════════════════════════════════════════════════════════
+  # GUEST — Gaeste da
+  # ═══════════════════════════════════════════════════════════════════
+  - id: lia_house_mode_reactor_guest
+    alias: "Haus-Modus — Reaktion GUEST"
+    description: "Gaeste: Wie HOME — Alarm aus, Heizung nach Schedule"
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: state
+        entity_id: input_select.lia_house_mode
+        to: guest
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      # ── Alarm: Disarm (guests don't know the code) ──
+      # ── Alarm: Entschaerfen (Gaeste kennen den Code nicht) ──
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.lia_alarm_disarm  # DEPLOY: match alarm FSM trigger
+
+      # ── Heating: Comfort (guests should be warm) ──
+      # ── Heizung: Comfort (Gaeste sollen es warm haben) ──
+      - action: climate.set_temperature
+        target:
+          entity_id:
+            - climate.bad_heizung         # DEPLOY: alle climate entities
+            # - climate.wohnzimmer_heizung
+            # - climate.schlafzimmer_heizung
+        data:
+          temperature: 21  # DEPLOY: Gaeste-Komfort-Temperatur
+
+      # INFO: Lichter und Cover bleiben im Normalbetrieb.
+      # Gaeste-Modus aendert nur Alarm und Heizung.

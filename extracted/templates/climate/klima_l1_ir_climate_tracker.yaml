@@ -1,0 +1,223 @@
+# OPTIONAL: If SmartIR (HACS) is installed, IR devices are exposed as native
+# climate entities. This pattern then tracks the presumed state and sends
+# heartbeat re-sends. SmartIR + this pattern = robust IR climate control.
+# OPTIONAL: Wenn SmartIR (HACS) installiert ist, werden IR-Geräte
+# als native climate-Entities exponiert. Dieses Muster trackt dann
+# den vermuteten State und sendet Heartbeat-Re-Sends.
+# SmartIR + dieses Muster = robuste IR-Klimasteuerung.
+#
+# INFO: LIA Muster — IR-Klima State Tracker (Split-Klimaanlage)
+# INFO: Domain: klima
+# INFO: Level: L1 (input_select State Machine)
+# INFO: Trend: HA 2026.4 IR native — Split-Klimas ohne Feedback ueberall
+# INFO: Pattern: IR fire-and-forget → FSM trackt vermuteten Zustand → Heartbeat re-send
+# INFO: Prerequisite: climate entity (IR-basiert), remote entity oder climate mit IR-Backend
+#
+# Problem: IR air conditioners have NO feedback. HA sends IR command,
+# but doesn't know if the device responded. This FSM tracks the
+# presumed state and re-sends on deviation.
+# Problem: IR-Klimaanlagen haben KEIN Feedback. HA sendet IR-Befehl,
+# weiss aber nicht ob das Geraet reagiert hat. Dieses FSM trackt den
+# vermuteten Zustand und re-sendet bei Abweichung.
+#
+# States: OFF, COOL, HEAT, DRY, FAN_ONLY, AUTO
+# Plus: UNKNOWN (nach HA-Restart oder Timeout)
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_select:
+  lia_wz_klima_state:  # DEPLOY: lia_XX_RAUM_klima_state
+    name: "Wohnzimmer Klima Status"
+    options:
+      - unknown      # Safe State — unbekannter Zustand
+      - "off"
+      - cool
+      - heat
+      - dry
+      - fan_only
+      - auto
+    # Kein initial: — AP-10
+
+input_number:
+  lia_wz_klima_target_temp:  # DEPLOY
+    name: "Wohnzimmer Klima Zieltemperatur"
+    min: 16
+    max: 30
+    step: 1
+    unit_of_measurement: "°C"
+    # Kein initial: — AP-10
+
+timer:
+  lia_wz_klima_heartbeat:  # DEPLOY
+    name: "Klima Heartbeat"
+    duration: "00:30:00"  # DEPLOY: Re-Send Intervall (30min)
+    restore: true
+
+# ── Automation ───────────────────────────────────────────────────────
+automation:
+  - id: lia_wz_ir_klima_fsm  # DEPLOY: lia_XX_RAUM_ir_klima_fsm
+    alias: "Wohnzimmer — IR-Klima State Tracker"
+    description: "Trackt Split-Klimaanlage ohne Feedback, mit Heartbeat Re-Send"
+    mode: queued
+    max: 5
+    triggers:
+      # User changes HVAC mode in HA UI
+      # Nutzer aendert HVAC-Mode in HA UI
+      - trigger: state
+        entity_id: climate.wohnzimmer_klima  # DEPLOY: climate entity
+        id: mode_change
+        not_from: [unavailable, unknown]
+      # User changes target temperature
+      # Nutzer aendert Zieltemperatur
+      - trigger: state
+        entity_id: climate.wohnzimmer_klima  # DEPLOY
+        attribute: temperature
+        not_from: [unavailable, unknown]
+        id: temp_change
+      # Heartbeat timer expired → re-send
+      # Heartbeat-Timer abgelaufen → Re-Send
+      - trigger: state
+        entity_id: timer.lia_wz_klima_heartbeat  # DEPLOY
+        from: active
+        to: idle
+        id: heartbeat
+        not_from: [unavailable, unknown]
+      # HA restart → state unknown
+      # HA-Restart → Zustand unbekannt
+      - trigger: event
+        event_type: homeassistant_started
+        id: ha_restart
+    conditions: []
+    actions:
+      - variables:
+          current_fsm: "{{ states('input_select.lia_wz_klima_state') }}"
+          climate_state: "{{ states('climate.wohnzimmer_klima') }}"
+          climate_temp: "{{ state_attr('climate.wohnzimmer_klima', 'temperature') | float(22) }}"
+          # DEPLOY: match climate entity
+      - choose:
+          # ── HA-Restart → UNKNOWN, then reconcile ────────
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_wz_klima_state  # DEPLOY
+                data:
+                  option: unknown
+              # Re-send current HA state as IR command
+              # Re-Send aktuellen HA-State als IR-Befehl
+              - delay:
+                  seconds: 30  # Warte auf Entity-Init
+              - variables:
+                  # Check allowed modes — only set valid values
+                  # Erlaubte Modi pruefen — nur gueltige Werte setzen
+                  r_mode: "{{ states('climate.wohnzimmer_klima') }}"
+                  r_valid_modes: ['off', 'cool', 'heat', 'dry', 'fan_only', 'auto']
+                  r_mode_ok: "{{ r_mode in r_valid_modes }}"
+                  r_temp: "{{ state_attr('climate.wohnzimmer_klima', 'temperature') | float(22) }}"
+              - condition: template
+                value_template: "{{ r_mode_ok }}"
+              - action: climate.set_hvac_mode
+                target:
+                  entity_id: climate.wohnzimmer_klima  # DEPLOY
+                data:
+                  hvac_mode: "{{ r_mode }}"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_wz_klima_state
+                data:
+                  option: "{{ r_mode }}"
+              # Reconcile target_temp from climate entity
+              - action: input_number.set_value
+                target:
+                  entity_id: input_number.lia_wz_klima_target_temp
+                data:
+                  value: "{{ r_temp }}"
+              # Start heartbeat
+              # Heartbeat starten
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_wz_klima_heartbeat
+              - choose:
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ r_mode != 'off' }}"
+                    sequence:
+                      - action: timer.cancel
+                        target:
+                          entity_id: timer.lia_wz_klima_heartbeat
+                      - action: timer.start
+                        target:
+                          entity_id: timer.lia_wz_klima_heartbeat
+
+          # ── Mode-Change → State tracken + Heartbeat ───
+          - conditions:
+              - condition: trigger
+                id: mode_change
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_wz_klima_state
+                data:
+                  option: "{{ climate_state }}"
+              - action: input_number.set_value
+                target:
+                  entity_id: input_number.lia_wz_klima_target_temp
+                data:
+                  value: "{{ climate_temp }}"
+              # Restart heartbeat
+              # Heartbeat neu starten
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_wz_klima_heartbeat
+              - choose:
+                  # Only heartbeat when AC is ON
+                  # Nur Heartbeat wenn Klima AN
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ climate_state != 'off' }}"
+                    sequence:
+                      - action: timer.cancel
+                        target:
+                          entity_id: timer.lia_wz_klima_heartbeat
+                      - action: timer.start
+                        target:
+                          entity_id: timer.lia_wz_klima_heartbeat
+
+          # ── Temp-Change → Nachfuehren ─────────────────
+          - conditions:
+              - condition: trigger
+                id: temp_change
+            sequence:
+              - action: input_number.set_value
+                target:
+                  entity_id: input_number.lia_wz_klima_target_temp
+                data:
+                  value: "{{ climate_temp }}"
+
+          # ── Heartbeat → IR Re-Send ────────────────────
+          - conditions:
+              - condition: trigger
+                id: heartbeat
+              - condition: template
+                value_template: "{{ current_fsm not in ['off', 'unknown'] }}"
+            sequence:
+              # Re-send current state as IR command
+              # Re-Send aktuellen Zustand als IR-Befehl
+              - action: climate.set_hvac_mode
+                target:
+                  entity_id: climate.wohnzimmer_klima  # DEPLOY
+                data:
+                  hvac_mode: "{{ current_fsm }}"
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.wohnzimmer_klima  # DEPLOY
+                data:
+                  temperature: "{{ states('input_number.lia_wz_klima_target_temp') | float(22) }}"
+              # Heartbeat neu starten
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_wz_klima_heartbeat
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_wz_klima_heartbeat

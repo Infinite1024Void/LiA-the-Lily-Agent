@@ -1,0 +1,123 @@
+# INFO: LIA Muster — Staubsauger-Roboter Scheduler
+# INFO: Domain: geraete
+# INFO: Level: L0 (stateless)
+# INFO: Community-Equivalent: "Run vacuum when nobody home" (Top 20 Request)
+# INFO: Pattern: Niemand daheim + nicht Nachtruhe → Roboter starten
+# INFO: Prerequisite: vacuum entity, person entities (zone.home)
+#
+# Starts the vacuum robot when:
+# Startet den Saugroboter wenn:
+#   1. Nobody home (zone.home = 0)
+#   1. Niemand zu Hause (zone.home = 0)
+#   2. Not during quiet hours (08:00–20:00)
+#   2. Nicht Nachtruhe (08:00–20:00)
+#   3. Has not already run today
+#   3. Nicht schon gelaufen heute
+#   4. At least 24h since last run
+#   4. Mindestens 24h seit letztem Lauf
+#
+# Stops if someone unexpectedly returns.
+# Stoppt wenn jemand ueberraschend zurueckkommt.
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_boolean:
+  lia_vacuum_ran_today:
+    name: "Staubsauger heute gelaufen"
+    icon: mdi:robot-vacuum
+
+input_datetime:
+  lia_vacuum_last_run:
+    name: "Staubsauger letzter Lauf"
+    has_date: true
+    has_time: true
+
+# ── Automations ──────────────────────────────────────────────────────
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  # ═══════ Start vacuum robot ═══════
+  # ═══════ Saugroboter starten ═══════
+  - id: lia_vacuum_auto_start
+    alias: "Staubsauger — Auto-Start bei Abwesenheit"
+    description: "Roboter starten wenn niemand zu Hause und nicht Nachtruhe"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: zone.home
+        below: 1
+        for:
+          minutes: 10  # DEPLOY: Abwarten bis wirklich weg (GPS-Stabilisierung)
+    conditions:
+      # Time window (not at night)
+      # Zeitfenster (nicht nachts)
+      - condition: time
+        after: "08:00:00"   # DEPLOY: earliest start
+        before: "20:00:00"  # DEPLOY: latest start
+      # Has not run today yet
+      # Heute noch nicht gelaufen
+      - condition: state
+        entity_id: input_boolean.lia_vacuum_ran_today
+        state: "off"
+      # At least 24h since last run
+      # Mindestens 24h seit letztem Lauf
+      - condition: template
+        value_template: >-
+          {% set last = as_timestamp(states('input_datetime.lia_vacuum_last_run')) | default(0) %}
+          {{ (as_timestamp(now()) - last) > 86400 }}
+    actions:
+      - action: vacuum.start
+        target:
+          entity_id: vacuum.roborock  # DEPLOY: vacuum entity
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.lia_vacuum_ran_today
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.lia_vacuum_last_run
+        data:
+          datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+      # OPTIONAL: Notification
+      # - action: notify.mobile_app_andy  # DEPLOY
+      #   data:
+      #     title: "Staubsauger gestartet"
+      #     message: "Niemand zu Hause — Roboter laeuft."
+
+  # ═══════ Someone comes back → robot to dock ═══════
+  # ═══════ Jemand kommt zurueck → Roboter Dock ═══════
+  - id: lia_vacuum_return_home
+    alias: "Staubsauger — Zurueck zum Dock"
+    description: "Roboter zurueck zum Dock wenn jemand nach Hause kommt"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: zone.home
+        above: 0
+    conditions:
+      # Only if robot is currently running
+      # Nur wenn Roboter gerade laeuft
+      - condition: state
+        entity_id: vacuum.roborock  # DEPLOY: vacuum entity
+        state: "cleaning"
+    actions:
+      - action: vacuum.return_to_base
+        target:
+          entity_id: vacuum.roborock  # DEPLOY: vacuum entity
+      # OPTIONAL: Notification
+      # - action: notify.mobile_app_andy  # DEPLOY
+      #   data:
+      #     title: "Staubsauger gestoppt"
+      #     message: "Jemand ist zu Hause — Roboter faehrt zum Dock."
+
+  # ═══════ Reset "ran today" at midnight ═══════
+  # ═══════ Reset "heute gelaufen" um Mitternacht ═══════
+  - id: lia_vacuum_daily_reset
+    alias: "Staubsauger — Tages-Reset"
+    description: "Reset des Tages-Flags um Mitternacht"
+    mode: single
+    triggers:
+      - trigger: time
+        at: "00:00:00"
+    conditions: []
+    actions:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.lia_vacuum_ran_today

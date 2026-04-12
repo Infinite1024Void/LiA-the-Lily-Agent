@@ -1,0 +1,98 @@
+# l0_battery_scheduled_scan.yaml
+# L0 — Batterie-Scan: automatische Discovery + taegliche Pruefung
+# lily-agent
+#
+# Findet ALLE Batterie-Sensoren automatisch via Jinja2 (keine manuelle Liste).
+# Prueft taeglich und meldet alle Geraete unter Schwelle.
+#
+# Quelle: Low Battery Detection Blueprint (500K Views) +
+#   Low Battery Notifications v2 (159K Views)
+#
+# Vorteil gegenueber l0_battery_low_alert.yaml:
+#   - Keine manuelle Sensor-Liste — neue Geraete automatisch erkannt
+#   - Geplanter Scan statt nur Trigger bei Schwellen-Unterschreitung
+#   - Exclude-Liste fuer bekannte Problemsensoren
+#
+# ANPASSEN:
+#   <threshold>       → Batterie-Schwelle % (Default: 15)
+#   <check_time>      → Pruefzeit (Default: "09:00:00")
+#   <notify_service>  → notify.mobile_app_XXX oder notify.notify
+#   <exclude_list>    → Sensoren die ignoriert werden sollen (optional)
+#
+# Hinweise:
+#   - device_class: battery wird automatisch erkannt
+#   - Entitaeten mit state "unavailable"/"unknown" werden uebersprungen
+#   - Zigbee-Geraete melden Batterie oft nur bei Aenderung,
+#     nicht bei jedem Heartbeat → Scan wichtiger als Trigger
+#
+# smarthomelily | GNU GPL v3
+
+- id: "l0_battery_scheduled_scan"
+  alias: "Batterie-Check (taeglich)"
+  description: "L0 — Prueft alle Batterie-Sensoren und meldet niedrige Staende"
+  mode: single
+
+  triggers:
+    # Taeglich zur konfigurierten Zeit
+    - trigger: time
+      at: <check_time>
+    # Optional: manueller Trigger via Button-Helper
+    # - trigger: state
+    #   entity_id: input_button.battery_check
+    #   id: manual
+
+  conditions: []
+
+  actions:
+    - variables:
+        threshold: <threshold>
+        # Exclude-Liste (Sensoren die ignoriert werden sollen)
+        exclude:
+          # - sensor.known_bad_battery
+          # - sensor.always_unavailable
+          <exclude_list>
+        # Dynamische Discovery aller Batterie-Sensoren unter Schwelle
+        low_batteries: >-
+          {% set ns = namespace(items=[]) %}
+          {% for state in states.sensor
+             if state.attributes.device_class == 'battery'
+             and state.state not in ['unavailable', 'unknown', 'None']
+             and state.entity_id not in exclude
+             and state.state | int(101) < threshold %}
+            {% set ns.items = ns.items + [
+              state.attributes.friendly_name ~ ': ' ~ state.state ~ '%'
+            ] %}
+          {% endfor %}
+          {% for state in states.binary_sensor
+             if state.attributes.device_class == 'battery'
+             and state.state == 'on'
+             and state.entity_id not in exclude %}
+            {% set ns.items = ns.items + [
+              state.attributes.friendly_name ~ ': niedrig'
+            ] %}
+          {% endfor %}
+          {{ ns.items | join('\n') }}
+        count: >-
+          {% set n = 0 %}
+          {% for state in states.sensor
+             if state.attributes.device_class == 'battery'
+             and state.state not in ['unavailable', 'unknown', 'None']
+             and state.entity_id not in exclude
+             and state.state | int(101) < threshold %}
+            {% set n = n + 1 %}
+          {% endfor %}
+          {% for state in states.binary_sensor
+             if state.attributes.device_class == 'battery'
+             and state.state == 'on'
+             and state.entity_id not in exclude %}
+            {% set n = n + 1 %}
+          {% endfor %}
+          {{ n }}
+
+    - condition: template
+      value_template: "{{ count | int > 0 }}"
+
+    - action: <notify_service>
+      data:
+        title: "🔋 {{ count }} Batterie{{ 'n' if count | int > 1 }} niedrig"
+        message: "{{ low_batteries }}"

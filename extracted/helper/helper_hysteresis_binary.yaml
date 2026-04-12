@@ -1,0 +1,36 @@
+# INFO: LIA Muster — Hysterese Binary Sensor (Dual-Schwelle)
+# INFO: Domain: helper
+# INFO: Level: Infrastruktur
+# INFO: Pattern: source > upper → on, source < lower ��� off, dazwischen: Zustand halten
+# INFO: Prerequisite: sensor entity mit numerischem State
+#
+# Prevents flapping in threshold automations.
+# Example: fan ON at 70% RH, OFF at 60% RH.
+# Without hysteresis: at 65% constantly ON/OFF/ON/OFF.
+# Verhindert Flapping bei Schwellwert-Automationen.
+# Beispiel: Luefter AN bei 70% RH, AUS bei 60% RH.
+# Ohne Hysterese: bei 65% ständig AN/AUS/AN/AUS.
+
+template:
+  - binary_sensor:
+      - name: "Bad Feuchte Hoch"  # DEPLOY: descriptive name
+        unique_id: lia_bad_humidity_high  # DEPLOY: unique_id
+        device_class: moisture  # DEPLOY: device_class (moisture, heat, cold, etc.)
+        state: >-
+          {% set val = states('sensor.bad_luftfeuchte') | float(none) %}
+          {# DEPLOY: source sensor #}
+          {% set upper = 70 %}
+          {# DEPLOY: upper threshold (switch ON above this) #}
+          {% set lower = 60 %}
+          {# DEPLOY: lower threshold (switch OFF below this) #}
+          {% if val is none %}
+            {{ this.state | default('off') }}
+          {% elif val >= upper %}
+            on
+          {% elif val <= lower %}
+            off
+          {% else %}
+            {{ this.state | default('off') }}
+          {% endif %}
+          {# INFO: Zwischen lower und upper bleibt der letzte Zustand erhalten #}
+          {# Das ist die Hysterese — verhindert Flapping #}

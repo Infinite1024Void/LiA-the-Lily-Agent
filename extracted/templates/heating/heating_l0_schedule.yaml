@@ -1,0 +1,80 @@
+# ============================================================
+# Heating L0 — Schedule (Zeitplan → Soll-Temperatur)
+# lily-agent | SmarthomeLily | GPL v3
+#
+# PLATZHALTER:
+#   XX_RAUM          → z.B. wohnzimmer, schlafzimmer
+#   CLIMATE_ENTITY   → climate.XX_raum_heizung
+#   SCHEDULE_ENTITY  → schedule.XX_raum_heizung
+#   TEMP_COMFORT     → Komfort-Temperatur (z.B. 21.0)
+#   TEMP_ECO         → Eco-Temperatur (z.B. 18.0)
+#   TEMP_FROST       → Frost-Temperatur (z.B. 5.0)
+#
+# DEPLOY:
+#   1. schedule Helper in HA UI anlegen (Settings → Helpers → Schedule)
+#   2. Automation → automations.yaml
+#   3. automation.reload
+# ============================================================
+
+# ── AUTOMATION — automations.yaml ──
+
+- alias: "Heizung XX_RAUM Zeitplan"
+  id: heating_XX_RAUM_schedule
+  description: "Setzt Soll-Temp nach Zeitplan: Comfort wenn aktiv, Eco wenn inaktiv"
+  mode: single
+  trigger:
+    - trigger: state
+      entity_id: SCHEDULE_ENTITY
+      to: "on"
+      id: schedule_on
+    - trigger: state
+      entity_id: SCHEDULE_ENTITY
+      to: "off"
+      id: schedule_off
+    - trigger: homeassistant
+      event: start
+      id: ha_start
+  action:
+    - choose:
+        - conditions:
+            - condition: trigger
+              id:
+                - schedule_on
+          sequence:
+            - action: climate.set_temperature
+              target:
+                entity_id: CLIMATE_ENTITY
+              data:
+                temperature: TEMP_COMFORT
+        - conditions:
+            - condition: trigger
+              id:
+                - schedule_off
+          sequence:
+            - action: climate.set_temperature
+              target:
+                entity_id: CLIMATE_ENTITY
+              data:
+                temperature: TEMP_ECO
+        - conditions:
+            - condition: trigger
+              id:
+                - ha_start
+          sequence:
+            - delay: "00:00:30"
+            - if:
+                - condition: state
+                  entity_id: SCHEDULE_ENTITY
+                  state: "on"
+              then:
+                - action: climate.set_temperature
+                  target:
+                    entity_id: CLIMATE_ENTITY
+                  data:
+                    temperature: TEMP_COMFORT
+              else:
+                - action: climate.set_temperature
+                  target:
+                    entity_id: CLIMATE_ENTITY
+                  data:
+                    temperature: TEMP_ECO

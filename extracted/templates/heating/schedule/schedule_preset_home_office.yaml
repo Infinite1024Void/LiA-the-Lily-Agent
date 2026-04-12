@@ -1,0 +1,59 @@
+# templates/heating/schedule/schedule_preset_home_office.yaml
+# lily-agent · HmIP Schedule Preset: Home Office
+#
+# Profil:   Home Office — durchgehend warm Mo–Fr (Person zu Hause)
+# Basis:    17°C (Nacht)
+# Tagsüber: 21°C  07:00–19:00 Mo–Fr (Home Office)
+# Abends:   21°C  07:00–22:00 Sa–So
+#
+# Verwendung:
+#   lia hmip heating apply climate.ENTITY --file schedule_preset_home_office.yaml
+
+MONDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "07:00"
+      endtime: "19:00"
+      temperature: 21.0
+
+TUESDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "07:00"
+      endtime: "19:00"
+      temperature: 21.0
+
+WEDNESDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "07:00"
+      endtime: "19:00"
+      temperature: 21.0
+
+THURSDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "07:00"
+      endtime: "19:00"
+      temperature: 21.0
+
+FRIDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "07:00"
+      endtime: "20:00"
+      temperature: 21.0
+
+SATURDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "07:00"
+      endtime: "22:00"
+      temperature: 21.0
+
+SUNDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "07:30"
+      endtime: "22:00"
+      temperature: 21.0

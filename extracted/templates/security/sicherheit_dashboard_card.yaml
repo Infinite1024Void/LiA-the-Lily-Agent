@@ -1,0 +1,137 @@
+# INFO: LIA Dashboard Card — Alarm State Machine
+# INFO: Domain: sicherheit
+# INFO: Prerequisite: sicherheit_l1_alarm_fsm.yaml deployed
+# INFO: Zeigt: Alarm State, Sensoren-Uebersicht, Timer, Sirene
+
+type: grid
+columns: 1
+square: false
+cards:
+  # ── Title ──────────────────────────────────────────────────────────
+  # ── Titel ──────────────────────────────────────────────────────────
+  - type: markdown
+    content: "## Alarm-System"
+
+  # ── Alarm State ────────────────────────────────────────────────────
+  - type: tile
+    entity: input_select.lia_alarm_state
+    name: "Alarm-Status"
+    icon: mdi:shield-home
+    color: >-
+      {% set s = states('input_select.lia_alarm_state') %}
+      {% if s == 'disarmed' %}green
+      {% elif s == 'arming' %}amber
+      {% elif s == 'armed_home' %}blue
+      {% elif s == 'armed_away' %}indigo
+      {% elif s == 'pending' %}orange
+      {% elif s == 'triggered' %}red
+      {% else %}grey{% endif %}
+
+  # ── Siren status (only when TRIGGERED) ─────────────────────────────
+  # ── Sirene-Status (nur bei TRIGGERED) ──────────────────────────────
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_select.lia_alarm_state
+        state: triggered
+    card:
+      type: grid
+      columns: 2
+      square: false
+      cards:
+        - type: tile
+          entity: input_boolean.lia_alarm_siren
+          name: "Sirene"
+          icon: mdi:alarm-light
+          color: red
+        - type: tile
+          entity: timer.lia_alarm_siren_timeout
+          name: "Sirene Timeout"
+          icon: mdi:timer-alert
+
+  # ── Timer (exit/entry delay) ───────────────────────────────────────
+  # ── Timer (Exit/Entry Delay) ───────────────────────────────────────
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_select.lia_alarm_state
+        state: arming
+    card:
+      type: tile
+      entity: timer.lia_alarm_exit_delay
+      name: "Exit-Delay"
+      icon: mdi:timer-outline
+
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_select.lia_alarm_state
+        state: pending
+    card:
+      type: tile
+      entity: timer.lia_alarm_entry_delay
+      name: "Entry-Delay — Code eingeben!"
+      icon: mdi:timer-alert
+      color: red
+
+  # ── Sensor overview ───────────────────────────────────────────────
+  # ── Sensoren-Uebersicht ───────────────────────────────────────────
+  - type: markdown
+    content: "### Sensoren"
+
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      # DEPLOY: Alle ueberwachten Sensoren hier auflisten
+      - type: tile
+        entity: binary_sensor.flur_tuer  # DEPLOY: entry sensor
+        name: "Haustuer"
+        icon: mdi:door
+        color: >-
+          {% if is_state('binary_sensor.flur_tuer', 'on') %}red
+          {% elif states('binary_sensor.flur_tuer') in ['unavailable', 'unknown'] %}orange
+          {% else %}green{% endif %}
+
+      - type: tile
+        entity: binary_sensor.bad_fenster  # DEPLOY: perimeter sensor
+        name: "Bad Fenster"
+        icon: mdi:window-closed-variant
+        color: >-
+          {% if is_state('binary_sensor.bad_fenster', 'on') %}red
+          {% elif states('binary_sensor.bad_fenster') in ['unavailable', 'unknown'] %}orange
+          {% else %}green{% endif %}
+
+      - type: tile
+        entity: binary_sensor.keller_fenster  # DEPLOY: perimeter sensor
+        name: "Keller Fenster"
+        icon: mdi:window-closed-variant
+        color: >-
+          {% if is_state('binary_sensor.keller_fenster', 'on') %}red
+          {% elif states('binary_sensor.keller_fenster') in ['unavailable', 'unknown'] %}orange
+          {% else %}green{% endif %}
+
+  # ── Controls (arm/disarm buttons) ─────────────────────────────────
+  # ── Steuerung (Arm/Disarm Buttons) ────────────────────────────────
+  - type: markdown
+    content: "### Steuerung"
+
+  - type: grid
+    columns: 3
+    square: false
+    cards:
+      - type: tile
+        entity: input_boolean.lia_alarm_arm_away  # DEPLOY
+        name: "Scharf (Away)"
+        icon: mdi:shield-lock
+        color: indigo
+      - type: tile
+        entity: input_boolean.lia_alarm_arm_home  # DEPLOY
+        name: "Scharf (Home)"
+        icon: mdi:shield-home
+        color: blue
+      - type: tile
+        entity: input_boolean.lia_alarm_disarm  # DEPLOY
+        name: "Entschaerfen"
+        icon: mdi:shield-off
+        color: green

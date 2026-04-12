@@ -1,0 +1,102 @@
+# INFO: LIA Muster — Urlaubssimulation (History Replay)
+# INFO: Domain: licht / anwesenheit
+# INFO: Level: L0
+# INFO: Community-Equivalent: Vacation Lighting (71k Views)
+# INFO: Pattern: Vacation mode ON → replay last week's light pattern
+# INFO: Prerequisite: recorder mit min. 7 Tagen, input_boolean, light entities
+#
+# Replays last week's light pattern. Looks authentic because
+# it replays actual usage. Optional with time jitter for variance.
+# Spielt das Licht-Muster der Vorwoche ab. Wirkt authentisch weil
+# es echte Nutzung repliziert. Optional mit Zeitjitter fuer Varianz.
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_boolean:
+  lia_vacation_mode:
+    name: "Urlaubsmodus"
+    icon: mdi:airplane
+
+# ── History Sensors ──────────────────────────────────────────────────
+# ── History-Sensoren ─────────────────────────────────────────────────
+# INFO: Pro Licht das simuliert werden soll einen history_stats Sensor.
+# INFO: Claude generiert diese basierend auf lia scan Ergebnis.
+# PREREQUISITE: recorder Retention >= 7 Tage
+sensor:
+  - platform: history_stats
+    name: "Replay Flur Licht"
+    entity_id: light.flur_decke  # DEPLOY: light entity 1
+    state: "on"
+    type: count
+    start: "{{ as_timestamp(now()) - (7 * 86400) }}"
+    duration:
+      seconds: 60  # INFO: 1-Minute-Fenster, prueft ob Licht vor 7 Tagen AN war
+
+  - platform: history_stats
+    name: "Replay Wohnzimmer Licht"
+    entity_id: light.wohnzimmer_decke  # DEPLOY: light entity 2
+    state: "on"
+    type: count
+    start: "{{ as_timestamp(now()) - (7 * 86400) }}"
+    duration:
+      seconds: 60
+
+  # DEPLOY: Claude fuegt weitere Lichter hinzu basierend auf Anlage
+
+# ── Automation ───────────────────────────────────────────────────────
+automation:
+  - id: lia_vacation_light_replay
+    alias: "Urlaubssimulation — Licht Replay"
+    description: "Replays Lichtmuster der Vorwoche im Urlaubsmodus"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: sensor.replay_flur_licht  # DEPLOY: history sensor 1
+        not_from:
+          - unavailable
+          - unknown
+      - trigger: state
+        entity_id: sensor.replay_wohnzimmer_licht  # DEPLOY: history sensor 2
+        not_from:
+          - unavailable
+          - unknown
+      # DEPLOY: Trigger pro Replay-Sensor
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_vacation_mode
+        state: "on"
+    actions:
+      - variables:
+          replay_entity: "{{ trigger.entity_id }}"
+          # INFO: Mapping Replay-Sensor → Licht-Entity
+          light_map:
+            sensor.replay_flur_licht: light.flur_decke           # DEPLOY
+            sensor.replay_wohnzimmer_licht: light.wohnzimmer_decke  # DEPLOY
+          target_light: "{{ light_map.get(replay_entity, '') }}"
+      - condition: template
+        value_template: "{{ target_light != '' }}"
+      - choose:
+          # Replay says: Light was ON 7 days ago
+          # Replay sagt: Licht war AN vor 7 Tagen
+          - conditions:
+              - condition: template
+                value_template: "{{ trigger.to_state.state | int(0) > 0 }}"
+            sequence:
+              # INFO: Zeitjitter fuer Varianz — AP-01 konform (max 60s)
+              - delay:
+                  seconds: "{{ range(0, 60) | random }}"
+              - action: light.turn_on
+                target:
+                  entity_id: "{{ target_light }}"
+                data:
+                  brightness_pct: 80
+          # Replay says: Light was OFF 7 days ago
+          # Replay sagt: Licht war AUS vor 7 Tagen
+          - conditions:
+              - condition: template
+                value_template: "{{ trigger.to_state.state | int(0) == 0 }}"
+            sequence:
+              - delay:
+                  seconds: "{{ range(0, 60) | random }}"
+              - action: light.turn_off
+                target:
+                  entity_id: "{{ target_light }}"

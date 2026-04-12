@@ -1,0 +1,102 @@
+# L0 — Raum-Occupancy ohne mmWave (Hornet-in-the-Box / WITB)
+# lily-agent · CLAUDE_PRESENCE.md Pattern P6
+# Quelle: WITB+ Blueprint, Smart Bathroom Occupancy Blueprint, HA Community
+#
+# Prinzip: Tür-Sensor + Bewegungsmelder = Occupancy-Tracking
+#   Tür schließt + Motion erkannt → jemand ist drin (Hornisse im Glas)
+#   Tür öffnet + kein Motion danach → Raum ist leer
+#
+# Ideal für: Badezimmer, WC, Abstellkammer — Räume mit einer Tür
+# NICHT geeignet für: Durchgangsräume, offene Wohnbereiche
+#
+# Platzhalter:
+#   <door_sensor>      — binary_sensor.bad_tuer_contact
+#   <motion_sensor>    — binary_sensor.bad_motion
+#   <occupancy_helper> — input_boolean.bad_besetzt
+#   <light_entity>     — light.bad_decke
+#   <timeout_minutes>  — Fallback-Timeout falls Tür nicht öffnet (typisch: 60)
+#
+# Hinweise:
+#   - Tür-Sensor: on = offen, off = geschlossen
+#   - Motion-Sensor: on = Bewegung erkannt
+#   - input_boolean als Zustandsspeicher (restart-safe)
+#   - Fallback-Timeout verhindert "vergessenes Licht" bei klemmender Tür
+
+# --- Helper ---
+
+input_boolean:
+  <occupancy_helper>:
+    name: "Bad besetzt"
+    icon: mdi:account-check
+
+# --- Automation 1: Raum wird besetzt ---
+
+automation:
+  - alias: "Bad besetzt (Tür zu + Motion)"
+    id: bad_occupied_witb
+    description: "Tür schließt und Bewegung erkannt → Raum besetzt"
+    mode: single
+    trigger:
+      - trigger: state
+        entity_id: <door_sensor>
+        to: "off"
+        not_from:
+          - unavailable
+          - unknown
+    condition:
+      - condition: state
+        entity_id: <motion_sensor>
+        state: "on"
+    action:
+      - action: input_boolean.turn_on
+        target:
+          entity_id: <occupancy_helper>
+      # ⚠️ WARNUNG: Licht schaltet sich physisch an.
+      - action: light.turn_on
+        target:
+          entity_id: <light_entity>
+
+  # --- Automation 2: Raum wird frei ---
+
+  - alias: "Bad frei (Tür auf + kein Motion)"
+    id: bad_vacant_witb
+    description: "Tür öffnet → kurz warten → kein Motion → Raum leer"
+    mode: restart
+    trigger:
+      - trigger: state
+        entity_id: <door_sensor>
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+        id: door_opened
+      # Fallback: Timeout falls Tür nie öffnet
+      - trigger: state
+        entity_id: <occupancy_helper>
+        to: "on"
+        for:
+          minutes: <timeout_minutes>
+        id: fallback_timeout
+    condition:
+      - condition: state
+        entity_id: <occupancy_helper>
+        state: "on"
+    action:
+      # Kurz warten — Person könnte gerade reinkommen statt rausgehen
+      - wait_for_trigger:
+          - trigger: state
+            entity_id: <motion_sensor>
+            to: "on"
+        timeout: "00:00:30"
+        continue_on_timeout: true
+      # Wenn Motion während Wartezeit → Person kam rein, Raum bleibt besetzt
+      - condition: template
+        value_template: "{{ wait.trigger is none }}"
+      # Kein Motion → Raum ist leer
+      - action: input_boolean.turn_off
+        target:
+          entity_id: <occupancy_helper>
+      # ⚠️ WARNUNG: Licht schaltet sich physisch aus.
+      - action: light.turn_off
+        target:
+          entity_id: <light_entity>

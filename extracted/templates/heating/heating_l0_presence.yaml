@@ -1,0 +1,56 @@
+# ============================================================
+# Heating L0 — Presence (Anwesenheit → Soll-Temperatur)
+# lily-agent | SmarthomeLily | GPL v3
+#
+# PLATZHALTER:
+#   XX_RAUM          → z.B. wohnzimmer
+#   CLIMATE_ENTITY   → climate.XX_raum_heizung
+#   PRESENCE_ENTITY  → person.bewohner ODER binary_sensor.XX_raum_praesenz
+#   TEMP_COMFORT     → z.B. 21.0
+#   TEMP_AWAY        → z.B. 18.0
+#   TEMP_FROST       → z.B. 5.0
+#
+# DEPLOY:
+#   1. Automation → automations.yaml
+#   2. automation.reload
+# ============================================================
+
+- alias: "Heizung XX_RAUM Anwesenheit"
+  id: heating_XX_RAUM_presence
+  description: "Comfort wenn home, Away-Temp wenn not_home"
+  mode: single
+  trigger:
+    - trigger: state
+      entity_id: PRESENCE_ENTITY
+      to: "home"
+      not_from:
+        - unavailable
+        - unknown
+      id: home
+    - trigger: state
+      entity_id: PRESENCE_ENTITY
+      to: "not_home"
+      not_from:
+        - unavailable
+        - unknown
+      id: away
+  action:
+    - choose:
+        - conditions:
+            - condition: trigger
+              id: home
+          sequence:
+            - action: climate.set_temperature
+              target:
+                entity_id: CLIMATE_ENTITY
+              data:
+                temperature: TEMP_COMFORT
+        - conditions:
+            - condition: trigger
+              id: away
+          sequence:
+            - action: climate.set_temperature
+              target:
+                entity_id: CLIMATE_ENTITY
+              data:
+                temperature: TEMP_AWAY

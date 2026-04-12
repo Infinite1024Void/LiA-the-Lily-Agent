@@ -1,0 +1,75 @@
+# ============================================================
+# Heating L0 — Window → Frost Protection
+# lily-agent | SmarthomeLily | GPL v3
+#
+# PLATZHALTER:
+#   XX_RAUM          → z.B. wohnzimmer
+#   CLIMATE_ENTITY   → climate.XX_raum_heizung
+#   WINDOW_ENTITY    → binary_sensor.XX_raum_fenster
+#   TEMP_FROST       → z.B. 5.0
+#   WINDOW_DELAY     → Verzoegerung bevor Frost greift (z.B. "00:02:00")
+#
+# HINWEIS: Bei HmIP mit DV (Fensterkontakt→Thermostat)
+# ist dieses Template NICHT noetig — DV regelt im Funk-Stack.
+# Nur verwenden wenn kein DV vorhanden (Zigbee/Shelly Fensterkontakt).
+#
+# DEPLOY:
+#   1. Automation → automations.yaml
+#   2. automation.reload
+# ============================================================
+
+- alias: "Heizung XX_RAUM Fenster-Frost"
+  id: heating_XX_RAUM_window_frost
+  description: "Fenster offen > WINDOW_DELAY → Frost. Fenster zu → vorherige Temp."
+  mode: single
+  trigger:
+    - trigger: state
+      entity_id: WINDOW_ENTITY
+      to: "on"
+      for: WINDOW_DELAY
+      not_from:
+        - unavailable
+        - unknown
+      id: window_open
+    - trigger: state
+      entity_id: WINDOW_ENTITY
+      to: "off"
+      not_from:
+        - unavailable
+        - unknown
+      id: window_closed
+  action:
+    - choose:
+        - conditions:
+            - condition: trigger
+              id: window_open
+          sequence:
+            # Aktuelle Soll-Temp merken
+            - action: input_number.set_value
+              target:
+                entity_id: input_number.heating_XX_RAUM_temp_before_frost
+              data:
+                value: "{{ state_attr('CLIMATE_ENTITY', 'temperature') | float(20) }}"
+            - action: climate.set_temperature
+              target:
+                entity_id: CLIMATE_ENTITY
+              data:
+                temperature: TEMP_FROST
+        - conditions:
+            - condition: trigger
+              id: window_closed
+          sequence:
+            - action: climate.set_temperature
+              target:
+                entity_id: CLIMATE_ENTITY
+              data:
+                temperature: "{{ states('input_number.heating_XX_RAUM_temp_before_frost') | float(20) }}"
+
+# ── PACKAGE — Helpers ──
+# input_number:
+#   heating_XX_RAUM_temp_before_frost:
+#     name: "XX Raum Temp vor Frost"
+#     min: 5
+#     max: 30
+#     step: 0.5
+#     unit_of_measurement: "°C"

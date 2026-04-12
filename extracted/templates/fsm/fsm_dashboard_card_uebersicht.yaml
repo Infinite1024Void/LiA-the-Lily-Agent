@@ -1,0 +1,113 @@
+type: grid
+cards:
+
+  - type: heading
+    heading: FSM Übersicht
+    icon: mdi:state-machine
+
+  # --- Flur ---
+  - type: heading
+    heading: Flur
+    icon: mdi:door
+    heading_style: subtitle
+
+  - type: tile
+    entity: input_select.fsm_01_flur_motion_state
+    name: Flur FSM
+    icon: mdi:state-machine
+    grid_options:
+      columns: 6
+    color: |
+      {% set s = states('input_select.fsm_01_flur_motion_state') %}
+      {% if s == 'ACTIVE' %} green
+      {% elif s == 'COOLDOWN' %} yellow
+      {% elif s == 'MANUAL_ON' %} amber
+      {% elif s == 'MANUAL_OFF' %} red
+      {% else %} grey
+      {% endif %}
+
+  - type: tile
+    entity: timer.fsm_01_flur_active_grace
+    name: Grace
+    icon: mdi:timer-sand
+    grid_options:
+      columns: 3
+
+  - type: tile
+    entity: timer.fsm_01_flur_cooldown
+    name: Cooldown
+    icon: mdi:timer-outline
+    grid_options:
+      columns: 3
+
+  # --- Küche ---
+  - type: heading
+    heading: Küche
+    icon: mdi:countertop
+    heading_style: subtitle
+
+  - type: tile
+    entity: input_select.fsm_04_kueche_motion_state
+    name: Küche FSM
+    icon: mdi:state-machine
+    grid_options:
+      columns: 6
+    color: |
+      {% set s = states('input_select.fsm_04_kueche_motion_state') %}
+      {% if s == 'ACTIVE' %} green
+      {% elif s == 'COOLDOWN' %} yellow
+      {% elif s == 'MANUAL_ON' %} amber
+      {% elif s == 'MANUAL_OFF' %} red
+      {% else %} grey
+      {% endif %}
+
+  - type: tile
+    entity: timer.fsm_04_kueche_active_grace
+    name: Grace
+    icon: mdi:timer-sand
+    grid_options:
+      columns: 3
+
+  - type: tile
+    entity: timer.fsm_04_kueche_cooldown
+    name: Cooldown
+    icon: mdi:timer-outline
+    grid_options:
+      columns: 3
+
+  # --- Bad ---
+  - type: heading
+    heading: Bad
+    icon: mdi:shower
+    heading_style: subtitle
+
+  - type: tile
+    entity: input_select.fsm_05_bad_motion_state
+    name: Bad FSM
+    icon: mdi:state-machine
+    grid_options:
+      columns: 6
+    color: |
+      {% set s = states('input_select.fsm_05_bad_motion_state') %}
+      {% if s == 'ACTIVE' %} green
+      {% elif s == 'COOLDOWN' %} yellow
+      {% elif s == 'MANUAL_ON' %} amber
+      {% elif s == 'MANUAL_OFF' %} red
+      {% else %} grey
+      {% endif %}
+
+  - type: tile
+    entity: timer.fsm_05_bad_active_grace
+    name: Grace
+    icon: mdi:timer-sand
+    grid_options:
+      columns: 3
+
+  - type: tile
+    entity: timer.fsm_05_bad_cooldown
+    name: Cooldown
+    icon: mdi:timer-outline
+    grid_options:
+      columns: 3
+
+

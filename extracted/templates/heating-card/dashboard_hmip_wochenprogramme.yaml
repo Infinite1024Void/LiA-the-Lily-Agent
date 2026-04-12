@@ -1,0 +1,44 @@
+# dashboard_hmip_wochenprogramme.yaml — HmIP Wochenprogramme Dashboard View
+# Template fuer lily-agent
+#
+# Anwendung durch LIA:
+# 1. Pruefen ob lily-hmip-schedule-card.js unter /config/www/custom-cards/ existiert
+#    UND als Lovelace-Resource registriert ist
+# 2. Climate-Entities mit device_model "HmIP-HEATING" aus dem System lesen (lia query)
+#    NICHT ueber Entity-Namen erkennen — Namen koennen sich aendern
+# 3. Pro Heizgruppe EINE eigene Card generieren (Einzel-Cards, KEIN Grid-Wrapper)
+# 4. Per WebSocket API ins Dashboard schreiben (ws://supervisor/core/websocket)
+#    NICHT .storage direkt, NICHT REST (gibt 404)
+#
+# Regeln:
+# - Einzel-Cards pro Raum — User kann Reihenfolge selbst per Drag & Drop aendern
+# - KEIN umschliessendes Grid — jede Card ist eigenstaendig
+# - BEVORZUGT: custom:lily-hmip-schedule-card (wenn .js vorhanden + registriert)
+# - FALLBACK: native HA thermostat-Card
+# - KEIN Mushroom, KEIN HACS-Frontend
+# - Vor dem Schreiben: Backup des Dashboards via API
+
+title: Wochenprogramme
+path: wochenprogramme
+icon: mdi:calendar-clock
+cards:
+  # ── TEMPLATE: LIA generiert pro Heizgruppe eine eigene Card ──
+  # Keine Heading-Card — Dashboard-Titel in der Sidebar reicht
+  # Jede Card ist eigenstaendig — User kann Reihenfolge im Dashboard aendern
+  #
+  # Beispiel-Output (LIA ersetzt mit echten Entity-IDs):
+  #
+  # - type: custom:lily-hmip-schedule-card
+  #   entity: climate.05_kg_speisekammer_05_00_00_heizgruppe_int0000001
+  #   title: KG Speisekammer
+  #
+  # - type: custom:lily-hmip-schedule-card
+  #   entity: climate.06_eg_flur_05_00_00_heizgruppe_int0000002
+  #   title: EG Flur
+  #
+  # ... pro Raum eine Card
+
+  # PLATZHALTER — LIA ersetzt diesen Block mit echten Cards:
+  - type: custom:lily-hmip-schedule-card
+    entity: HEIZGRUPPE_ENTITY
+    title: RAUM_NAME

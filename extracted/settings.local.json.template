@@ -1,0 +1,34 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(python3 /tmp/lia_query.py)",
+      "Bash(ha core check 2>&1)",
+      "Bash(ha core check 2>/dev/null; echo \"Exit: $?\")",
+      "Bash(ha core info 2>/dev/null)",
+      "Bash(ha host info 2>/dev/null)",
+      "Bash(ha os info 2>/dev/null)",
+      "Bash(ha supervisor info 2>/dev/null)",
+      "Bash(ha core restart 2>&1)",
+      "Bash(ha service call automation.reload 2>&1)",
+      "Bash(ha service call script.reload 2>&1)",
+      "Bash(ha service call scene.reload 2>&1)",
+      "Bash(ha service call input_boolean.reload 2>&1)",
+      "Bash(ha service call input_number.reload 2>&1)",
+      "Bash(ha service call input_select.reload 2>&1)",
+      "Bash(ha service call input_text.reload 2>&1)",
+      "Bash(ha service call timer.reload 2>&1)",
+      "Bash(ha service call template.reload 2>&1)",
+      "Bash(ha service call group.reload 2>&1)",
+      "Bash(bash /config/.lily-agent/chronicler.sh)",
+      "Bash(bash /config/.lily-agent/reinstall.sh)",
+      "Bash(bash /config/.lily-agent/lia-start.sh)",
+      "Edit(/config/automations.yaml)",
+      "Write(/config/automations.yaml)",
+      "Edit(/config/packages/*)",
+      "Write(/config/packages/*)",
+      "Read(/tmp/**)",
+      "Read(/usr/local/bin/**)",
+      "Read(/usr/local/bin/lily-agent.d/**)"
+    ]
+  }
+}

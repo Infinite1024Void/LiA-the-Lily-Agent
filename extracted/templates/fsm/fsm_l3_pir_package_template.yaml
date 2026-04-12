@@ -1,0 +1,120 @@
+# ============================================================
+# FSM L3 Template — PIR Single-Zone
+# lily-agent | SmarthomeLily | GPL v3
+#
+# PLATZHALTER (alle ersetzen vor Deploy):
+#   XX_RAUM        → z.B. 01_Flur, 04_Kueche
+#   SENSOR_ENTITY  → binary_sensor.XX_RAUM_präsenzmelder
+#   LIGHT_ENTITY   → light.XX_raum
+#   LUX_ENTITY     → sensor.XX_RAUM_beleuchtungsstaerke
+#   TASTER_DEVICE  → device_id des HmIPW-WRC / Hue-Dimmer
+#   SZENE_TAG      → scene.XX_raum_tag
+#   SZENE_NACHT    → scene.XX_raum_nacht
+#   SZENE_KONZ     → scene.XX_raum_konzentrieren
+#
+# SENSOR-TYP:
+#   PIR  → grace_expired prüft NICHT ob Sensor noch on (off→on Zyklen)
+#   mmWave → grace_expired MUSS Sensor re-checken (AP-GR)
+#            Bei mmWave: grace_expired Branch anpassen (siehe Kommentar)
+#
+# DEPLOY:
+#   1. Package → configuration.yaml (include oder inline)
+#   2. Automation → automations.yaml
+#   3. ha core restart (neue Entities)
+#   4. Szenen-Werte im Dashboard setzen
+#   5. lia fsm validate → ha core check → Smoke-Test
+# ============================================================
+
+# ============================================================
+# PACKAGE — configuration.yaml include oder inline einfügen
+# ============================================================
+
+# package_XX_raum_fsm.yaml
+#
+# Automations: fsm_XX_RAUM_motion
+# FIL-Level: L3 | Sensor: PIR (Totzeit gemessen: __s)
+
+input_select:
+  fsm_XX_RAUM_motion_state:
+    name: "XX Raum Motion FSM"
+    icon: mdi:state-machine
+    options:
+      - "OFF"          # Safe State — MUSS erster Wert sein (AP-11)
+      - "ACTIVE"
+      - "COOLDOWN"
+      - "MANUAL_ON"
+      - "MANUAL_OFF"
+    # KEIN initial: — State-Restore aus .storage/ (AP-10)
+
+input_boolean:
+  fsm_XX_RAUM_action_in_progress:
+    name: "XX Raum FSM Action in Progress"
+    icon: mdi:sync
+
+timer:
+  fsm_XX_RAUM_active_grace:
+    name: "XX Raum Active Grace"
+    icon: mdi:timer-sand
+    # duration wird zur Laufzeit gesetzt (grace_sec aus variables)
+
+  fsm_XX_RAUM_cooldown:
+    name: "XX Raum Cooldown"
+    icon: mdi:timer-outline
+    # duration wird zur Laufzeit gesetzt
+
+  fsm_XX_RAUM_manual_off:
+    name: "XX Raum Manual-Off Timeout"
+    icon: mdi:timer-lock-outline
+    # duration wird zur Laufzeit gesetzt (manual_off_sec aus variables)
+
+  fsm_XX_RAUM_startup_wait:
+    name: "XX Raum Startup Wait"
+    icon: mdi:timer-sync-outline
+    duration: "00:00:30"   # MUSS explizit sein (D-07)
+
+  fsm_XX_RAUM_flag_watchdog:
+    name: "XX Raum Flag Watchdog"
+    icon: mdi:timer-alert-outline
+    duration: "00:00:30"   # Reset stuck Flag nach 30s (F7-Guard)
+
+input_number:
+  lux_schwelle_XX_RAUM:
+    name: "XX Raum Lux-Schwelle"
+    min: 0
+    max: 500
+    step: 5
+    unit_of_measurement: lx
+    icon: mdi:brightness-5
+    # KEIN initial: — State-Restore aus .storage/
+
+  timeout_XX_RAUM_tag:
+    name: "XX Raum Timeout Tag"
+    min: 1
+    max: 30
+    step: 0.5
+    unit_of_measurement: min
+    icon: mdi:timer-sand
+    # KEIN initial:
+
+  timeout_XX_RAUM_nacht:
+    name: "XX Raum Timeout Nacht"
+    min: 0.5
+    max: 10
+    step: 0.5
+    unit_of_measurement: min
+    icon: mdi:timer-sand
+    # KEIN initial:
+
+  timeout_XX_RAUM_manual_off:
+    name: "XX Raum Timeout Manual-Override"
+    min: 1
+    max: 30
+    step: 1
+    unit_of_measurement: min
+    icon: mdi:timer-lock-outline
+    # KEIN initial:
+
+# ============================================================
+# AUTOMATION — automations.yaml einfügen
+# ============================================================
+

@@ -1,0 +1,246 @@
+# fsm_l2_window_climate.yaml
+# FSM L2 — Fenster-Klima-Steuerung (HVAC Preserve + Restore)
+# lily-agent
+#
+# Fenster oeffnet → HVAC-Mode merken → Heizung aus → Timer.
+# Fenster schliesst → HVAC-Mode wiederherstellen.
+# Restart-safe: State + gespeicherter Mode in Helpers.
+#
+# Erweitert l0_window_climate_restore.yaml um:
+#   + FSM-Pattern mit trigger.id + choose (konsistent mit Motion-FSM)
+#   + Multi-Window-Support (Gruppen-Sensor)
+#   + Debounce per Timer statt for: (restart-safe)
+#   + BOOST-State (manueller Override → Fenster ignorieren)
+#
+# Quelle: Window-Climate Blueprint (92K Views) + FSM Standard v0.9.1
+#
+# States:
+#   NORMAL     → Heizung laeuft normal, kein Fenster offen
+#   WINDOW     → Fenster offen, Heizung aus, alter Mode gespeichert
+#   RESTORING  → Fenster zu, Debounce-Timer laeuft, dann Restore
+#   BOOST      → Manueller Override (z.B. schnell Lueften), Fenster ignoriert
+#
+# ANPASSEN:
+#   XX    → Raumkuerzel
+#   RAUM  → Raumname
+#   <window_sensor>    → binary_sensor (oder binary_sensor Gruppe)
+#   <climate_entity>   → climate.XX_RAUM_heizung
+#   open_delay_sec     → Sekunden bis Heizung aus (typisch: 60-120)
+#   close_delay_sec    → Sekunden bis Heizung wieder an (typisch: 30)
+#   boost_minutes      → BOOST-Dauer (typisch: 30)
+#
+# smarthomelily | GNU GPL v3
+
+# ── Helpers ──────────────────────────────────────────────────────
+
+input_select:
+  fsm_XX_RAUM_climate_state:
+    options: [NORMAL, WINDOW, RESTORING, BOOST]
+    # KEIN initial: (AP-10)
+
+input_text:
+  fsm_XX_RAUM_saved_hvac_mode:
+    name: "RAUM gespeicherter HVAC-Modus"
+    max: 20
+    # Speichert heat/auto/cool/etc. fuer Restore
+
+timer:
+  fsm_XX_RAUM_window_open:
+    name: "RAUM Fenster-Debounce"
+    restore: true
+  fsm_XX_RAUM_window_close:
+    name: "RAUM Restore-Debounce"
+    restore: true
+  fsm_XX_RAUM_boost:
+    name: "RAUM Boost-Timer"
+    restore: true
+
+# ── Automation ───────────────────────────────────────────────────
+
+automation:
+  - alias: "XX_RAUM_FSM_WindowClimate"
+    id: fsm_XX_RAUM_window_climate
+    description: "L2 FSM — Fenster-Klima RAUM"
+    mode: queued
+    max: 10
+
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.<window_sensor>
+        to: "on"
+        not_from: [unavailable, unknown]
+        id: window_open
+
+      - trigger: state
+        entity_id: binary_sensor.<window_sensor>
+        to: "off"
+        not_from: [unavailable, unknown]
+        id: window_close
+
+      - trigger: state
+        entity_id: timer.fsm_XX_RAUM_window_open
+        from: active
+        to: idle
+        id: open_debounce_done
+
+      - trigger: state
+        entity_id: timer.fsm_XX_RAUM_window_close
+        from: active
+        to: idle
+        id: close_debounce_done
+
+      - trigger: state
+        entity_id: timer.fsm_XX_RAUM_boost
+        from: active
+        to: idle
+        id: boost_expired
+
+      - trigger: event
+        event_type: homeassistant_started
+        id: ha_restart
+
+    actions:
+      - variables:
+          fsm: "{{ states('input_select.fsm_XX_RAUM_climate_state') }}"
+          saved_mode: "{{ states('input_text.fsm_XX_RAUM_saved_hvac_mode') }}"
+
+      - choose:
+          # ── NORMAL + window_open → Debounce starten ───────────
+          - conditions:
+              - condition: trigger
+                id: window_open
+              - condition: state
+                entity_id: input_select.fsm_XX_RAUM_climate_state
+                state: NORMAL
+            sequence:
+              - action: timer.cancel
+                target: { entity_id: timer.fsm_XX_RAUM_window_open }
+              - action: timer.start
+                target: { entity_id: timer.fsm_XX_RAUM_window_open }
+                data: { duration: open_delay_sec }
+
+          # ── NORMAL + open_debounce_done → WINDOW ──────────────
+          - conditions:
+              - condition: trigger
+                id: open_debounce_done
+              - condition: state
+                entity_id: input_select.fsm_XX_RAUM_climate_state
+                state: NORMAL
+              # Fenster muss noch offen sein
+              - condition: state
+                entity_id: binary_sensor.<window_sensor>
+                state: "on"
+              # Heizung muss an sein (sonst nichts zu tun)
+              - condition: not
+                conditions:
+                  - condition: state
+                    entity_id: <climate_entity>
+                    state: "off"
+            sequence:
+              # HVAC-Mode speichern
+              - action: input_text.set_value
+                target: { entity_id: input_text.fsm_XX_RAUM_saved_hvac_mode }
+                data:
+                  value: "{{ states('<climate_entity>') }}"
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_climate_state }
+                data: { option: WINDOW }
+              # Heizung aus
+              - action: climate.set_hvac_mode
+                target: { entity_id: <climate_entity> }
+                data: { hvac_mode: "off" }
+
+          # ── WINDOW + window_close → RESTORING (Debounce) ──────
+          - conditions:
+              - condition: trigger
+                id: window_close
+              - condition: state
+                entity_id: input_select.fsm_XX_RAUM_climate_state
+                state: WINDOW
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_climate_state }
+                data: { option: RESTORING }
+              - action: timer.cancel
+                target: { entity_id: timer.fsm_XX_RAUM_window_close }
+              - action: timer.start
+                target: { entity_id: timer.fsm_XX_RAUM_window_close }
+                data: { duration: close_delay_sec }
+
+          # ── RESTORING + window_open → zurueck zu WINDOW ───────
+          - conditions:
+              - condition: trigger
+                id: window_open
+              - condition: state
+                entity_id: input_select.fsm_XX_RAUM_climate_state
+                state: RESTORING
+            sequence:
+              - action: timer.cancel
+                target: { entity_id: timer.fsm_XX_RAUM_window_close }
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_climate_state }
+                data: { option: WINDOW }
+
+          # ── RESTORING + close_debounce_done → NORMAL (Restore) ─
+          - conditions:
+              - condition: trigger
+                id: close_debounce_done
+              - condition: state
+                entity_id: input_select.fsm_XX_RAUM_climate_state
+                state: RESTORING
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_climate_state }
+                data: { option: NORMAL }
+              # HVAC-Mode wiederherstellen (nur wenn gespeichert)
+              - condition: template
+                value_template: >
+                  {{ saved_mode not in ['', 'unknown', 'unavailable', 'off'] }}
+              - action: climate.set_hvac_mode
+                target: { entity_id: <climate_entity> }
+                data:
+                  hvac_mode: "{{ saved_mode }}"
+              - action: input_text.set_value
+                target: { entity_id: input_text.fsm_XX_RAUM_saved_hvac_mode }
+                data: { value: "" }
+
+          # ── BOOST + boost_expired → NORMAL ────────────────────
+          - conditions:
+              - condition: trigger
+                id: boost_expired
+              - condition: state
+                entity_id: input_select.fsm_XX_RAUM_climate_state
+                state: BOOST
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_climate_state }
+                data: { option: NORMAL }
+
+          # ── HA Restart Recovery ────────────────────────────────
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              - choose:
+                  - conditions: "{{ fsm == 'RESTORING' }}"
+                    sequence:
+                      - condition: state
+                        entity_id: timer.fsm_XX_RAUM_window_close
+                        state: idle
+                      # Timer expired during restart → restore now
+                      - action: input_select.select_option
+                        target: { entity_id: input_select.fsm_XX_RAUM_climate_state }
+                        data: { option: NORMAL }
+                      - condition: template
+                        value_template: "{{ saved_mode not in ['', 'unknown', 'unavailable', 'off'] }}"
+                      - action: climate.set_hvac_mode
+                        target: { entity_id: <climate_entity> }
+                        data: { hvac_mode: "{{ saved_mode }}" }
+
+# ── Uebergangstabelle ───────────────────────────────────────────
+# | Zustand \ Event | window_open    | window_close | open_debounce | close_debounce | boost_exp | ha_restart  |
+# |-----------------|----------------|--------------|---------------|----------------|-----------|-------------|
+# | NORMAL          | start debounce | ignore       | → WINDOW      | ignore         | ignore    | ignore      |
+# | WINDOW          | ignore         | → RESTORING  | ignore        | ignore         | ignore    | ignore      |
+# | RESTORING       | → WINDOW       | ignore       | ignore        | → NORMAL       | ignore    | check timer |
+# | BOOST           | ignore         | ignore       | ignore        | ignore         | → NORMAL  | ignore      |

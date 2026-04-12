@@ -1,0 +1,101 @@
+# INFO: LIA Muster — Medikamenten-Erinnerung mit Bestaetigung
+# INFO: Domain: gesundheit
+# INFO: Level: L0
+# INFO: Community-Equivalent: Advanced Medication Reminder (81k Views)
+# INFO: Pattern: Time → Push with buttons → Repeat until acknowledged
+# INFO: Prerequisite: mobile_app, input_datetime, input_boolean
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_datetime:
+  lia_medikament_zeit:  # DEPLOY: pro Medikament eigene Helper
+    name: "Medikament — Erinnerungszeit"
+    has_date: false
+    has_time: true
+
+input_boolean:
+  lia_medikament_genommen:  # DEPLOY
+    name: "Medikament heute genommen"
+    icon: mdi:pill
+
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  - id: lia_medikament_erinnerung
+    alias: "Medikament — Erinnerung"
+    description: "Wiederholt Erinnerung bis Bestaetigung kommt"
+    mode: single
+    triggers:
+      - trigger: time
+        at: input_datetime.lia_medikament_zeit  # DEPLOY
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_medikament_genommen  # DEPLOY
+        state: "off"
+    actions:
+      - repeat:
+          while:
+            - condition: state
+              entity_id: input_boolean.lia_medikament_genommen
+              state: "off"
+          sequence:
+            - action: notify.mobile_app_andy  # DEPLOY
+              data:
+                title: "💊 Medikament nehmen"
+                message: "Bitte Medikament einnehmen!"  # DEPLOY: name
+                data:
+                  actions:
+                    - action: "LIA_MED_TAKEN_XX_RAUM"
+                      title: "Genommen ✓"
+                    - action: "LIA_MED_LATER_XX_RAUM"
+                      title: "Spaeter"
+                    - action: "LIA_MED_SKIP_XX_RAUM"
+                      title: "Heute nicht"
+                  priority: high
+                  ttl: 0
+            # INFO: wait_for_trigger (30min) ueberlebt HA-Restart NICHT.
+            # Bei Restart wird die Erinnerung beim naechsten Zeitpunkt-Trigger erneuert.
+            - wait_for_trigger:
+                - trigger: event
+                  event_type: mobile_app_notification_action
+                  event_data:
+                    action: "LIA_MED_TAKEN_XX_RAUM"
+                - trigger: event
+                  event_type: mobile_app_notification_action
+                  event_data:
+                    action: "LIA_MED_SKIP_XX_RAUM"
+                - trigger: event
+                  event_type: mobile_app_notification_action
+                  event_data:
+                    action: "LIA_MED_LATER_XX_RAUM"
+              timeout:
+                minutes: 30  # DEPLOY: Wiederholungs-Intervall
+              continue_on_timeout: true
+            - choose:
+                - conditions:
+                    - condition: template
+                      value_template: "{{ wait.trigger and wait.trigger.event.data.action == 'LIA_MED_TAKEN' }}"
+                  sequence:
+                    - action: input_boolean.turn_on
+                      target:
+                        entity_id: input_boolean.lia_medikament_genommen
+                - conditions:
+                    - condition: template
+                      value_template: "{{ wait.trigger and wait.trigger.event.data.action == 'LIA_MED_SKIP' }}"
+                  sequence:
+                    - action: input_boolean.turn_on
+                      target:
+                        entity_id: input_boolean.lia_medikament_genommen
+              # Timeout or "Later" → loop repeats
+              # Timeout oder "Spaeter" → Loop wiederholt
+
+  # ── Reset at midnight ───────────────────────────────────────────
+  # ── Reset um Mitternacht ───────────────────────────────────────────
+  - id: lia_medikament_reset
+    alias: "Medikament — Taeglicher Reset"
+    mode: single
+    triggers:
+      - trigger: time
+        at: "00:00:00"
+    actions:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.lia_medikament_genommen  # DEPLOY

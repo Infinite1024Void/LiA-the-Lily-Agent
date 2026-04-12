@@ -1,0 +1,370 @@
+# INFO: LIA Muster — Heizkoerper FSM (7-State, Standard-konform)
+# INFO: Domain: heizung
+# INFO: Level: L1 (input_select State Machine)
+# INFO: Standard: FSM Domain K.1 (heating_fsm.md)
+# INFO: States: OFF, COMFORT, ECO, BOOST, FROST_PROTECT, AWAY, WINDOW_OPEN
+# INFO: Prioritaet: WINDOW_OPEN > FROST_PROTECT > BOOST > COMFORT/ECO > AWAY > OFF
+# INFO: Prerequisite: climate entity, schedule, person, binary_sensor window, sensor outdoor_temp
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_select:
+  lia_05_bad_heating_state:  # DEPLOY: lia_XX_RAUM_heating_state
+    name: "Bad Heizung Status"
+    options:
+      - "off"            # Safe State (erster Wert)
+      - comfort
+      - eco
+      - boost
+      - frost_protect
+      - away
+      - window_open
+    # No initial: — AP-10
+    # Kein initial: — AP-10
+
+timer:
+  lia_05_bad_boost_timer:  # DEPLOY: lia_XX_RAUM_boost_timer
+    name: "Bad Boost-Timer"
+    duration: "00:30:00"  # DEPLOY: boost duration
+    restore: true
+
+  lia_05_bad_startup:  # DEPLOY: lia_XX_RAUM_startup
+    name: "Bad Startup-Timer"
+    duration: "00:00:30"
+    restore: false
+
+input_number:
+  lia_05_bad_temp_comfort:  # DEPLOY
+    name: "Bad Komfort-Temperatur"
+    min: 15
+    max: 28
+    step: 0.5
+    # No initial: — AP-10
+    # Kein initial: — AP-10
+    unit_of_measurement: "°C"
+
+  lia_05_bad_temp_eco:  # DEPLOY
+    name: "Bad Eco-Temperatur"
+    min: 10
+    max: 22
+    step: 0.5
+    # No initial: — AP-10
+    # Kein initial: — AP-10
+    unit_of_measurement: "°C"
+
+input_boolean:
+  lia_05_bad_boost_trigger:  # DEPLOY: lia_XX_RAUM_boost_trigger
+    name: "Bad Boost ausloesen"
+    icon: mdi:fire
+
+# ── Automation: 7-State Heating FSM ─────────────────────────────────
+# ── Automation: 7-State Heizungs-FSM ────────────────────────────────
+automation:
+  - id: lia_05_bad_heating_fsm  # DEPLOY: lia_XX_RAUM_heating_fsm
+    alias: "05 Bad — Heizung FSM"
+    description: "7-State Heizungssteuerung nach FSM Standard K.1"
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id: schedule.heizung_bad  # DEPLOY
+        id: schedule_change
+        not_from: [unavailable, unknown]
+      - trigger: state
+        entity_id: person.andy  # DEPLOY
+        id: presence_change
+        not_from: [unavailable, unknown]
+      - trigger: state
+        entity_id: binary_sensor.bad_fenster  # DEPLOY
+        id: window_change
+        not_from: [unavailable, unknown]
+      - trigger: state
+        entity_id: timer.lia_05_bad_boost_timer  # DEPLOY
+        from: active
+        to: idle
+        id: boost_expired
+        not_from: [unavailable, unknown]
+      - trigger: numeric_state
+        entity_id: sensor.aussen_temperatur  # DEPLOY
+        below: 3  # DEPLOY: frost threshold
+        id: frost_on
+      - trigger: numeric_state
+        entity_id: sensor.aussen_temperatur  # DEPLOY
+        above: 5  # DEPLOY: frost recovery (Hysterese)
+        id: frost_off
+      - trigger: state
+        entity_id: input_boolean.lia_05_bad_boost_trigger  # DEPLOY
+        to: "on"
+        id: boost_trigger
+        not_from: [unavailable, unknown]
+      - trigger: event
+        event_type: homeassistant_started
+        id: ha_restart
+    conditions: []
+    actions:
+      - variables:
+          current: "{{ states('input_select.lia_05_bad_heating_state') }}"
+          schedule_on: "{{ is_state('schedule.heizung_bad', 'on') }}"
+          person_home: "{{ is_state('person.andy', 'home') }}"
+          window_open: "{{ is_state('binary_sensor.bad_fenster', 'on') }}"
+          outdoor_temp: "{{ states('sensor.aussen_temperatur') | float(10) }}"
+          frost_active: "{{ outdoor_temp < 3 }}"
+          temp_comfort: "{{ states('input_number.lia_05_bad_temp_comfort') | float(21) }}"
+          temp_eco: "{{ states('input_number.lia_05_bad_temp_eco') | float(17) }}"
+          temp_frost: 5
+          temp_away: "{{ (temp_comfort | float - 3) | round(1) }}"
+          # Calculate target state
+          # Zielzustand berechnen
+          target_normal: >-
+            {% if not person_home %}away
+            {% elif schedule_on %}comfort
+            {% else %}eco{% endif %}
+      - choose:
+          # ═══════ P1: WINDOW_OPEN (overrides everything) ═══════
+          # ═══════ P1: WINDOW_OPEN (trumpft alles) ═══════
+          - conditions:
+              - condition: template
+                value_template: "{{ window_open and current != 'window_open' }}"
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_05_bad_boost_timer
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_heating_state
+                data:
+                  option: window_open
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung  # DEPLOY
+                data:
+                  temperature: "{{ temp_frost }}"
+
+          # ═══════ P2: FROST_PROTECT ═══════
+          - conditions:
+              - condition: template
+                value_template: "{{ frost_active and not window_open and current != 'frost_protect' }}"
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_05_bad_boost_timer
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_heating_state
+                data:
+                  option: frost_protect
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung
+                data:
+                  temperature: "{{ temp_frost }}"
+
+          # ═══════ FROST RECOVERY ═══════
+          - conditions:
+              - condition: trigger
+                id: frost_off
+              - condition: template
+                value_template: "{{ current == 'frost_protect' and not window_open }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_heating_state
+                data:
+                  option: "{{ target_normal }}"
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung
+                data:
+                  temperature: >-
+                    {% if target_normal == 'comfort' %}{{ temp_comfort }}
+                    {% elif target_normal == 'away' %}{{ temp_away }}
+                    {% else %}{{ temp_eco }}{% endif %}
+
+          # ═══════ WINDOW CLOSED → Recovery ═══════
+          - conditions:
+              - condition: trigger
+                id: window_change
+              - condition: template
+                value_template: "{{ not window_open and current == 'window_open' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_heating_state
+                data:
+                  option: "{{ target_normal }}"
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung
+                data:
+                  temperature: >-
+                    {% if target_normal == 'comfort' %}{{ temp_comfort }}
+                    {% elif target_normal == 'away' %}{{ temp_away }}
+                    {% else %}{{ temp_eco }}{% endif %}
+
+          # ═══════ P3: BOOST (only from COMFORT/ECO) ═══════
+          # ═══════ P3: BOOST (nur aus COMFORT/ECO) ═══════
+          - conditions:
+              - condition: trigger
+                id: boost_trigger
+              - condition: template
+                value_template: "{{ current in ['comfort', 'eco'] and not window_open and not frost_active }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_heating_state
+                data:
+                  option: boost
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung
+                data:
+                  temperature: "{{ (temp_comfort | float + 2) | round(1) }}"
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_05_bad_boost_timer
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_05_bad_boost_timer
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.lia_05_bad_boost_trigger
+
+          # ═══════ BOOST EXPIRED ═══════
+          - conditions:
+              - condition: trigger
+                id: boost_expired
+              - condition: template
+                value_template: "{{ current == 'boost' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_heating_state
+                data:
+                  option: "{{ target_normal }}"
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung
+                data:
+                  temperature: >-
+                    {% if target_normal == 'comfort' %}{{ temp_comfort }}
+                    {% elif target_normal == 'away' %}{{ temp_away }}
+                    {% else %}{{ temp_eco }}{% endif %}
+
+          # ═══════ BOOST interrupted (Window/Frost/Away) ═══════
+          # INFO: Window and frost are already handled above.
+          # INFO: Window und Frost werden oben schon behandelt.
+          # Here only: person leaves during boost → AWAY
+          # Hier nur: Person geht waehrend Boost → AWAY
+          - conditions:
+              - condition: template
+                value_template: "{{ current == 'boost' and not person_home and not window_open and not frost_active }}"
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_05_bad_boost_timer
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_heating_state
+                data:
+                  option: away
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung
+                data:
+                  temperature: "{{ temp_away }}"
+
+          # ═══════ AWAY: Nobody home ═══════
+          # ═══════ AWAY: Niemand zu Hause ═══════
+          - conditions:
+              - condition: template
+                value_template: "{{ not person_home and not window_open and not frost_active and current not in ['away', 'window_open', 'frost_protect', 'boost'] }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_heating_state
+                data:
+                  option: away
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung
+                data:
+                  temperature: "{{ temp_away }}"
+
+          # ═══════ COMFORT: Schedule ON + at home ═══════
+          # ═══════ COMFORT: Schedule AN + zu Hause ═══════
+          - conditions:
+              - condition: template
+                value_template: "{{ schedule_on and person_home and not window_open and not frost_active and current not in ['comfort', 'boost'] }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_heating_state
+                data:
+                  option: comfort
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung
+                data:
+                  temperature: "{{ temp_comfort }}"
+
+          # ═══════ ECO: Schedule OFF + at home ═══════
+          # ═══════ ECO: Schedule AUS + zu Hause ═══════
+          - conditions:
+              - condition: template
+                value_template: "{{ not schedule_on and person_home and not window_open and not frost_active and current not in ['eco', 'boost'] }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_heating_state
+                data:
+                  option: eco
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung
+                data:
+                  temperature: "{{ temp_eco }}"
+
+          # ═══════ HA-RESTART RECONCILIATION ═══════
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              # AP-01: Timer statt delay >= 5s
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_05_bad_startup  # DEPLOY
+              - wait_for_trigger:
+                  - trigger: state
+                    entity_id: timer.lia_05_bad_startup  # DEPLOY
+                    from: active
+                    to: idle
+                timeout: "00:00:45"
+                continue_on_timeout: true
+              - variables:
+                  r_schedule: "{{ is_state('schedule.heizung_bad', 'on') }}"
+                  r_person: "{{ is_state('person.andy', 'home') }}"
+                  r_window: "{{ is_state('binary_sensor.bad_fenster', 'on') }}"
+                  r_temp: "{{ states('sensor.aussen_temperatur') | float(10) }}"
+                  r_frost: "{{ r_temp < 3 }}"
+                  r_target: >-
+                    {% if r_window %}window_open
+                    {% elif r_frost %}frost_protect
+                    {% elif current == 'boost' and is_state('timer.lia_05_bad_boost_timer', 'active') %}boost
+                    {% elif not r_person %}away
+                    {% elif r_schedule %}comfort
+                    {% else %}eco{% endif %}
+                  r_temp_val: >-
+                    {% if r_target in ['window_open', 'frost_protect'] %}{{ temp_frost }}
+                    {% elif r_target == 'boost' %}{{ (temp_comfort | float + 2) | round(1) }}
+                    {% elif r_target == 'away' %}{{ temp_away }}
+                    {% elif r_target == 'comfort' %}{{ temp_comfort }}
+                    {% else %}{{ temp_eco }}{% endif %}
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_heating_state
+                data:
+                  option: "{{ r_target }}"
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung
+                data:
+                  temperature: "{{ r_temp_val }}"

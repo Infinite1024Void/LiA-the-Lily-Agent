@@ -1,0 +1,42 @@
+# INFO: LIA Muster — Standby-Erkennung
+# INFO: Domain: geraete / energie
+# INFO: Level: L0
+# INFO: Pattern: Power < standby_threshold for > 1h AND device not "off" → Notification
+# INFO: Prerequisite: sensor (power W) von Smart Plug
+#
+# Detects devices that consume standby power even though they
+# Erkennt Geraete die im Standby Strom verbrauchen obwohl sie
+# should actually be off. Saves energy.
+# eigentlich aus sein sollten. Spart Energie.
+
+automation:
+  - id: lia_standby_warnung  # DEPLOY: lia_XX_DEVICE_standby
+    alias: "Standby-Erkennung"
+    description: "Warnt wenn Geraet im Standby Strom verbraucht"
+    mode: parallel
+    max: 10
+    triggers:
+      - trigger: numeric_state
+        entity_id:
+          - sensor.tv_power          # DEPLOY: Geraete mit Standby-Risiko
+          - sensor.pc_power           # DEPLOY
+          - sensor.spielkonsole_power # DEPLOY
+        above: 2    # DEPLOY: min standby watts (> 2W = nicht komplett aus)
+        below: 15   # DEPLOY: max standby watts (< 15W = nicht aktiv)
+        for:
+          hours: 1  # DEPLOY: wie lange im Standby bevor Warnung
+    conditions: []
+    actions:
+      - variables:
+          device_name: "{{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }}"
+          power: "{{ trigger.to_state.state | float(0) | round(1) }}"
+          yearly_cost: "{{ (power | float * 24 * 365 / 1000 * 0.35) | round(2) }}"
+          # INFO: 0.35 EUR/kWh — DEPLOY: lokaler Strompreis
+      - action: persistent_notification.create
+        data:
+          title: "⚡ {{ device_name }} im Standby"
+          message: >-
+            {{ device_name }} verbraucht {{ power }}W im Standby.
+            Das kostet ~{{ yearly_cost }} EUR/Jahr.
+            Ausschalten spart Energie!
+          notification_id: "lia_standby_{{ trigger.entity_id | replace('.', '_') }}"

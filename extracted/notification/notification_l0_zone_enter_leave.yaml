@@ -1,0 +1,34 @@
+# INFO: LIA Muster — Zone Enter/Leave Notification
+# INFO: Domain: notification / anwesenheit
+# INFO: Level: L0
+# INFO: Community-Equivalent: Zone Notification (panhans, 37k Views)
+# INFO: Pattern: Person enters/leaves zone → Notification
+# INFO: Prerequisite: person entity, zone entity
+
+automation:
+  - id: lia_zone_notification
+    alias: "Zone — Enter/Leave Notification"
+    description: "Benachrichtigt wenn Person Zone betritt/verlaesst"
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: zone
+        entity_id: person.andy  # DEPLOY: person entity
+        zone: zone.home         # DEPLOY: zone entity (oder zone.arbeit, zone.schule etc.)
+        event: enter
+        id: enter
+      - trigger: zone
+        entity_id: person.andy
+        zone: zone.home
+        event: leave
+        id: leave
+    conditions: []
+    actions:
+      - variables:
+          person: "{{ trigger.entity_id.split('.')[1] | replace('_', ' ') | title }}"
+          zone: "{{ trigger.zone.split('.')[1] | replace('_', ' ') | title }}"
+          action: "{{ 'angekommen' if trigger.id == 'enter' else 'verlassen' }}"
+      - action: notify.mobile_app_andy  # DEPLOY: wer soll benachrichtigt werden
+        data:
+          title: "📍 {{ person }}"
+          message: "{{ zone }} {{ action }} um {{ now().strftime('%H:%M') }}"

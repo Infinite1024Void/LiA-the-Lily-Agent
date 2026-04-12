@@ -1,0 +1,43 @@
+# l0_window_heating_alert.yaml
+# L0 — Fenster offen + Heizung aktiv → Benachrichtigung
+# Kein Split — Notification ist fire-and-forget
+# for: am Trigger dient als Debounce
+#
+# ANPASSEN:
+#   XX    → Raumkuerzel (04, 06 ...)
+#   RAUM  → Raumname (Bad, Kueche ...)
+#   <window_entity>   → binary_sensor Fensterkontakt
+#   <climate_entity>  → climate Entity (Thermostat)
+#   <notify_service>  → notify Service (z.B. notify.mobile_app_phone)
+#   delay_min         → Minuten bis Alert (z.B. 5)
+#
+# Fuer automatisches Heizung-aus: l0_window_heating_control.yaml verwenden
+# smarthomelily | GNU GPL v3
+
+# --- ALERT ---
+- id: "l0_XX_RAUM_window_heating_alert"
+  alias: "XX RAUM Fenster offen — Heizung-Warnung"
+  description: "L0 — Fenster offen + Heizung aktiv → Notification"
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: <window_entity>
+      to: "on"
+      not_from:
+        - unavailable
+        - unknown
+      for:
+        minutes: delay_min
+  conditions:
+    - condition: not
+      conditions:
+        - condition: state
+          entity_id: <climate_entity>
+          state: "off"
+  actions:
+    - action: <notify_service>
+      data:
+        title: "Fenster offen — RAUM"
+        message: >-
+          Fenster im RAUM ist seit delay_min Minuten offen
+          und die Heizung laeuft.

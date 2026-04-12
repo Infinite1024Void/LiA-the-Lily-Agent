@@ -1,0 +1,69 @@
+# L0 — Urlaubssimulation (Anwesenheitssimulation)
+# lily-agent · CLAUDE_PRESENCE.md
+# Quelle: Blacky's Holiday & Away Lighting, Simple Presence Simulation Blueprint
+#
+# Simuliert Anwesenheit durch zufälliges Ein-/Ausschalten von Lichtern.
+# Nur aktiv bei Abwesenheit + nach Sonnenuntergang.
+#
+# Platzhalter:
+#   <presence_state>   — input_select.haus_anwesenheit (State: VACATION)
+#                         ODER input_boolean.urlaub_modus
+#   <light_entities>   — Liste der Lichter für Simulation
+#   <interval_minutes> — Intervall zwischen Aktionen (typisch: 15)
+#   <chance_percent>   — Wahrscheinlichkeit pro Intervall (typisch: 30)
+#
+# Anti-Pattern AP-P06: Feste Zeiten bei Urlaubssimulation
+#   Fix: Random-Trigger + Zeitfenster + Wahrscheinlichkeit
+#
+# Hinweise:
+#   - Nicht alle Lichter gleichzeitig — wirkt unnatürlich
+#   - Wohnzimmer + Küche + Schlafzimmer reichen
+#   - Rollladen-Steuerung separat (cover_l2_shading_fsm)
+#   - Nur zwischen Sonnenuntergang und 23:00 — nachts alles aus
+
+- alias: "Urlaubssimulation Licht"
+  description: "Simuliert Anwesenheit durch zufaelliges Lichtschalten"
+  mode: single
+  trigger:
+    - trigger: time_pattern
+      minutes: "/{{ <interval_minutes> }}"
+  condition:
+    # Nur im Urlaubs-/Abwesenheitsmodus
+    - condition: state
+      entity_id: <presence_state>
+      state: "VACATION"
+      # Alternative für input_boolean:
+      # state: "on"
+    # Nur nach Sonnenuntergang
+    - condition: sun
+      after: sunset
+    # Nicht zu spät — um 23:00 aufhören
+    - condition: time
+      before: "23:00:00"
+    # Zufallswahrscheinlichkeit
+    - condition: template
+      value_template: "{{ range(0, 100) | random < <chance_percent> }}"
+  action:
+    # ⚠️ WARNUNG: Lichter schalten sich physisch an/aus.
+    - action: light.toggle
+      target:
+        entity_id: >
+          {{ <light_entities> | random }}
+
+# --- Automation: Alles aus nach 23:00 ---
+
+- alias: "Urlaubssimulation Ende"
+  description: "Schaltet alle Simulationslichter um 23:00 aus"
+  mode: single
+  trigger:
+    - trigger: time
+      at: "23:00:00"
+  condition:
+    - condition: state
+      entity_id: <presence_state>
+      state: "VACATION"
+  action:
+    # ⚠️ WARNUNG: Alle Simulationslichter schalten sich physisch aus.
+    - action: light.turn_off
+      target:
+        entity_id: <light_entities>

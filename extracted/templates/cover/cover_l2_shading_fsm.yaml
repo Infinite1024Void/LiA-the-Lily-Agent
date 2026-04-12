@@ -1,0 +1,241 @@
+# L2 — Beschattungs-FSM (Sonnenstand + Temperatur + Hysterese)
+# lily-agent · CLAUDE_SHADING.md
+# Quelle: CCA Blueprint Patterns, paul53 Homematic-Forum, HA Community
+#
+# Platzhalter:
+#   XX           — Raumnummer (z.B. 01)
+#   RAUM         — Raumname lowercase (z.B. wohnzimmer)
+#   <cover>      — cover.rollladen_RAUM
+#   <azimuth_min> — Fassaden-Azimut Start (z.B. 90 für Ost-Fenster)
+#   <azimuth_max> — Fassaden-Azimut Ende (z.B. 200 für Ost-Fenster)
+#   <elevation_min> — Min. Sonnenhöhe für Beschattung (z.B. 10)
+#   <temp_sensor>  — sensor.aussentemperatur
+#   <temp_threshold> — Ab welcher Temperatur beschatten (z.B. 23)
+#   <lux_sensor>   — sensor.RAUM_helligkeit (optional)
+#   <lux_threshold> — Helligkeitsschwelle (z.B. 15000)
+#   <position_shaded> — Beschattungsposition in % (z.B. 30 = 30% offen)
+#
+# FSM States: OFFEN → BESCHATTET → NACHT → OFFEN
+#
+# Hinweise:
+#   - Azimut: 0°=Nord, 90°=Ost, 180°=Süd, 270°=West
+#   - Hysterese gegen Wolken-Flapping: 5min for: auf Lux-Trigger
+#   - Nie bei Regen/Sturm beschatten (Markisen!)
+#   - not_from: [unavailable, unknown] an ALLEN Triggern
+
+# --- Helpers (in packages/XX_RAUM_shading.yaml) ---
+
+input_select:
+  fsm_XX_RAUM_shading:
+    name: "FSM Beschattung RAUM"
+    options:
+      - OFFEN
+      - BESCHATTET
+      - NACHT
+      - MANUELL
+    icon: mdi:blinds
+
+timer:
+  fsm_XX_RAUM_shading_grace:
+    name: "Grace Timer Beschattung RAUM"
+    duration: "00:05:00"
+    restore: true
+
+# --- Template-Sensoren ---
+
+template:
+  - binary_sensor:
+      - name: "RAUM Sonne auf Fassade"
+        unique_id: XX_RAUM_sun_on_facade
+        state: >
+          {% set az = state_attr('sun.sun', 'azimuth') | float(0) %}
+          {% set el = state_attr('sun.sun', 'elevation') | float(0) %}
+          {{ <azimuth_min> <= az <= <azimuth_max> and el > <elevation_min> }}
+        availability: >
+          {{ state_attr('sun.sun', 'azimuth') is not none }}
+
+      - name: "RAUM Beschattung noetig"
+        unique_id: XX_RAUM_shading_needed
+        state: >
+          {% set sun_on = is_state('binary_sensor.RAUM_sonne_auf_fassade', 'on') %}
+          {% set temp = states('<temp_sensor>') | float(0) %}
+          {% set temp_ok = temp > <temp_threshold> %}
+          {# Optional: Lux-Sensor als zusätzliche Bedingung #}
+          {# {% set lux = states('<lux_sensor>') | float(0) %} #}
+          {# {% set lux_ok = lux > <lux_threshold> %} #}
+          {{ sun_on and temp_ok }}
+        availability: >
+          {{ states('<temp_sensor>') not in ['unavailable', 'unknown'] }}
+
+# --- Automation: OFFEN → BESCHATTET ---
+
+automation:
+  - alias: "XX_RAUM Beschattung AN"
+    id: XX_RAUM_shading_on
+    description: "Beschattet wenn Sonne auf Fassade und warm genug"
+    mode: single
+    trigger:
+      - trigger: state
+        entity_id: binary_sensor.RAUM_beschattung_noetig
+        to: "on"
+        for: "00:05:00"
+        not_from:
+          - unavailable
+          - unknown
+    condition:
+      - condition: state
+        entity_id: input_select.fsm_XX_RAUM_shading
+        state: "OFFEN"
+      # Nicht bei Sturm/Regen (Markisen-Schutz)
+      # - condition: not
+      #   conditions:
+      #     - condition: state
+      #       entity_id: weather.home
+      #       attribute: condition
+      #       state: "rainy"
+    action:
+      # ⚠️ WARNUNG: Rollladen fährt physisch auf Beschattungsposition.
+      - action: cover.set_cover_position
+        target:
+          entity_id: <cover>
+        data:
+          position: <position_shaded>
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.fsm_XX_RAUM_shading
+        data:
+          option: BESCHATTET
+
+  # --- Automation: BESCHATTET → OFFEN ---
+
+  - alias: "XX_RAUM Beschattung AUS"
+    id: XX_RAUM_shading_off
+    description: "Oeffnet wenn Sonne nicht mehr auf Fassade oder kalt genug"
+    mode: single
+    trigger:
+      - trigger: state
+        entity_id: binary_sensor.RAUM_beschattung_noetig
+        to: "off"
+        for: "00:05:00"
+        not_from:
+          - unavailable
+          - unknown
+    condition:
+      - condition: state
+        entity_id: input_select.fsm_XX_RAUM_shading
+        state: "BESCHATTET"
+    action:
+      # ⚠️ WARNUNG: Rollladen fährt physisch auf.
+      - action: cover.set_cover_position
+        target:
+          entity_id: <cover>
+        data:
+          position: 100
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.fsm_XX_RAUM_shading
+        data:
+          option: OFFEN
+
+  # --- Automation: NACHT (Sonnenuntergang) ---
+
+  - alias: "XX_RAUM Beschattung NACHT"
+    id: XX_RAUM_shading_night
+    description: "Schliesst Rollladen bei Sonnenuntergang"
+    mode: single
+    trigger:
+      - trigger: sun
+        event: sunset
+        offset: "+00:15:00"
+    condition:
+      - condition: state
+        entity_id: input_select.fsm_XX_RAUM_shading
+        state:
+          - OFFEN
+          - BESCHATTET
+    action:
+      # ⚠️ WARNUNG: Rollladen fährt physisch zu.
+      - action: cover.close_cover
+        target:
+          entity_id: <cover>
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.fsm_XX_RAUM_shading
+        data:
+          option: NACHT
+
+  # --- Automation: NACHT → OFFEN (Sonnenaufgang) ---
+
+  - alias: "XX_RAUM Beschattung MORGEN"
+    id: XX_RAUM_shading_morning
+    description: "Oeffnet Rollladen bei Sonnenaufgang"
+    mode: single
+    trigger:
+      - trigger: sun
+        event: sunrise
+        offset: "+00:15:00"
+    condition:
+      - condition: state
+        entity_id: input_select.fsm_XX_RAUM_shading
+        state: NACHT
+    action:
+      # ⚠️ WARNUNG: Rollladen fährt physisch auf.
+      - action: cover.open_cover
+        target:
+          entity_id: <cover>
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.fsm_XX_RAUM_shading
+        data:
+          option: OFFEN
+
+  # --- Manuell-Override-Erkennung ---
+
+  - alias: "XX_RAUM Beschattung MANUELL"
+    id: XX_RAUM_shading_manual
+    description: "Erkennt manuelle Bedienung und pausiert FSM"
+    mode: single
+    trigger:
+      - trigger: state
+        entity_id: <cover>
+        not_from:
+          - unavailable
+          - unknown
+    condition:
+      # Nur wenn die Positionsänderung NICHT von unseren Automationen kam
+      - condition: template
+        value_template: >
+          {{ trigger.context.parent_id is none
+             or trigger.context.user_id is not none }}
+    action:
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.fsm_XX_RAUM_shading
+        data:
+          option: MANUELL
+      # Grace-Timer: nach Ablauf zurück zu OFFEN
+      - action: timer.start
+        target:
+          entity_id: timer.fsm_XX_RAUM_shading_grace
+        data:
+          duration: "01:00:00"
+
+  - alias: "XX_RAUM Beschattung MANUELL Ende"
+    id: XX_RAUM_shading_manual_end
+    description: "Nach Grace-Timer zurueck in Normalbetrieb"
+    mode: single
+    trigger:
+      - trigger: event
+        event_type: timer.finished
+        event_data:
+          entity_id: timer.fsm_XX_RAUM_shading_grace
+    condition:
+      - condition: state
+        entity_id: input_select.fsm_XX_RAUM_shading
+        state: MANUELL
+    action:
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.fsm_XX_RAUM_shading
+        data:
+          option: OFFEN

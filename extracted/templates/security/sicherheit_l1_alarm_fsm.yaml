@@ -1,0 +1,724 @@
+# INFO: LIA Muster — Alarm State Machine (6-State FSM)
+# INFO: Domain: sicherheit
+# INFO: Level: L1 (input_select State Machine)
+# INFO: Community-Equivalent: Alarmo Pattern (nielsfaber, HACS)
+# INFO: Pattern: disarmed → arming → armed → pending → triggered → disarmed
+# INFO: Prerequisite: binary_sensor (Tueren/Fenster), person entities
+# INFO: FDIR-kritisch: Kein Silent-Fail erlaubt.
+#
+# States: DISARMED, ARMING, ARMED_HOME, ARMED_AWAY, PENDING, TRIGGERED
+# Safe State: DISARMED
+#
+# Transitions (Standard K.4):
+#   DISARMED → ARMING : arm_away command
+#   DISARMED → ARMED_HOME : arm_home command (direkter Pfad, kein Exit-Delay)
+#   ARMING → ARMED_AWAY : exit_timer expired
+#   ARMING → ARMED_HOME : arm_home command
+#   ARMING → DISARMED : disarm command
+#   ARMED_HOME → PENDING : entry_sensor triggered
+#   ARMED_HOME → TRIGGERED : perimeter_sensor triggered
+#   ARMED_HOME → DISARMED : disarm command
+#   ARMED_HOME → ARMED_AWAY : arm_away command
+#   ARMED_AWAY → PENDING : entry_sensor triggered
+#   ARMED_AWAY → TRIGGERED : perimeter_sensor triggered
+#   ARMED_AWAY → DISARMED : person arrives OR disarm command
+#   ARMED_AWAY → ARMED_HOME : arm_home command
+#   PENDING → TRIGGERED : entry_timer expired OR perimeter_sensor
+#   PENDING → DISARMED : disarm command OR person arrives
+#   TRIGGERED → DISARMED : disarm command (manual only!)
+#
+# Fully version-controllable in YAML — no HACS needed.
+# Replaces alarmo for simple setups.
+# Voll in YAML versionierbar — kein HACS noetig.
+# Ersetzt alarmo fuer einfache Setups.
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_select:
+  lia_alarm_state:
+    name: "Alarm Status"
+    options:
+      - disarmed
+      - arming
+      - armed_home
+      - armed_away
+      - pending
+      - triggered
+    icon: mdi:shield-home
+    # INFO: Kein initial: — HA stellt letzten Wert aus .storage wieder her (AP-10)
+
+timer:
+  lia_alarm_exit_delay:
+    name: "Alarm Exit-Delay"
+    duration: "00:01:00"  # DEPLOY: exit delay (time to leave, 30-120s)
+    restore: true
+
+  lia_alarm_entry_delay:
+    name: "Alarm Entry-Delay"
+    duration: "00:00:30"  # DEPLOY: entry delay (time to disarm, 15-60s)
+    restore: true
+
+  lia_alarm_siren_timeout:
+    name: "Alarm Sirene Timeout"
+    duration: "00:15:00"  # INFO: Sirene max 15min (CG MEDIUM Fix)
+    restore: true
+
+input_boolean:
+  lia_alarm_siren:
+    name: "Alarm Sirene"
+    icon: mdi:alarm-light
+
+# ── Automation: FSM Core ─────────────────────────────────────────────
+automation:
+  - id: lia_alarm_fsm
+    alias: "Alarm — State Machine"
+    description: "Alarm-System als FSM (6-State K.4, FDIR-kritisch)"
+    mode: queued
+    max: 10
+    triggers:
+      # Arm away (everyone left)
+      # Arm Away (alle weg)
+      - trigger: state
+        entity_id: input_boolean.lia_alarm_arm_away  # DEPLOY: arm away trigger
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+        id: arm_away
+      # Arm home (direct, no exit delay)
+      # Arm Home (direkt, kein Exit-Delay)
+      - trigger: state
+        entity_id: input_boolean.lia_alarm_arm_home  # DEPLOY: arm home trigger
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+        id: arm_home
+      # Disarm
+      - trigger: state
+        entity_id: input_boolean.lia_alarm_disarm  # DEPLOY: disarm trigger
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+        id: disarm
+      # Exit delay expired
+      # Exit-Delay abgelaufen
+      - trigger: state
+        entity_id: timer.lia_alarm_exit_delay
+        from: active
+        to: idle
+        not_from:
+          - unavailable
+          - unknown
+        id: exit_done
+      # Sensor triggered (entry + perimeter)
+      # Sensor ausgeloest (Entry + Perimeter)
+      - trigger: state
+        entity_id:
+          - binary_sensor.flur_tuer        # DEPLOY: entry sensors (delayed)
+          - binary_sensor.bad_fenster       # DEPLOY: perimeter sensors (immediate)
+          - binary_sensor.keller_fenster    # DEPLOY
+        to: "on"
+        id: sensor_triggered
+        not_from:
+          - unavailable
+          - unknown
+      # Sensor unavailable while ARMED → security gap
+      # Sensor unavailable bei ARMED → Sicherheitsluecke
+      - trigger: state
+        entity_id:
+          - binary_sensor.flur_tuer        # DEPLOY: alle ueberwachten Sensoren
+          - binary_sensor.bad_fenster       # DEPLOY
+          - binary_sensor.keller_fenster    # DEPLOY
+        to: unavailable
+        id: sensor_unavailable
+        not_from:
+          - unavailable
+          - unknown
+      # Entry delay expired
+      # Entry-Delay abgelaufen
+      - trigger: state
+        entity_id: timer.lia_alarm_entry_delay
+        from: active
+        to: idle
+        not_from:
+          - unavailable
+          - unknown
+        id: entry_expired
+      # Person arrives home (auto-disarm)
+      # Person kommt heim (Auto-Disarm)
+      - trigger: state
+        entity_id: person.andy  # DEPLOY: person entities
+        to: "home"
+        id: person_home
+        not_from:
+          - unavailable
+          - unknown
+      # Siren timeout
+      # Sirene Timeout
+      - trigger: state
+        entity_id: timer.lia_alarm_siren_timeout
+        from: active
+        to: idle
+        not_from:
+          - unavailable
+          - unknown
+        id: siren_timeout
+      # HA restart recovery
+      # HA-Restart Recovery
+      - trigger: homeassistant
+        event: start
+        id: ha_restart
+    conditions: []
+    actions:
+      - variables:
+          state: "{{ states('input_select.lia_alarm_state') }}"
+          # Entry sensors (with delay)
+          # Entry-Sensoren (mit Delay)
+          entry_sensors:
+            - binary_sensor.flur_tuer  # DEPLOY
+          # Perimeter sensors (immediate)
+          # Perimeter-Sensoren (sofort)
+          perimeter_sensors:
+            - binary_sensor.bad_fenster  # DEPLOY
+            - binary_sensor.keller_fenster  # DEPLOY
+          # All monitored sensors
+          all_sensors:
+            - binary_sensor.flur_tuer  # DEPLOY
+            - binary_sensor.bad_fenster  # DEPLOY
+            - binary_sensor.keller_fenster  # DEPLOY
+      - choose:
+          # ── ARM AWAY → ARMING + Exit-Delay ─────────────
+          - conditions:
+              - condition: trigger
+                id: arm_away
+              - condition: template
+                value_template: "{{ state == 'disarmed' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_alarm_state
+                data:
+                  option: "arming"
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_alarm_exit_delay
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_alarm_exit_delay
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.lia_alarm_arm_away  # DEPLOY: reset trigger
+              - action: persistent_notification.create
+                data:
+                  title: "Alarm wird scharf gestellt..."
+                  message: "Exit-Delay laeuft. Haus verlassen!"
+                  notification_id: lia_alarm_status
+
+          # ── ARM HOME (direkt von DISARMED, ohne Exit-Delay) ──
+          # INFO: CG HIGH Fix — DISARMED → ARMED_HOME direkter Pfad
+          - conditions:
+              - condition: trigger
+                id: arm_home
+              - condition: template
+                value_template: "{{ state == 'disarmed' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_alarm_state
+                data:
+                  option: "armed_home"
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.lia_alarm_arm_home  # DEPLOY: reset trigger
+              - action: persistent_notification.create
+                data:
+                  title: "Alarm HOME scharf"
+                  message: "Perimeter-Ueberwachung aktiv."
+                  notification_id: lia_alarm_status
+
+          # ── ARMING → ARMED_HOME (Umschaltung waehrend Exit-Delay) ──
+          # INFO: CG MEDIUM Fix — ARMING → ARMED_HOME
+          - conditions:
+              - condition: trigger
+                id: arm_home
+              - condition: template
+                value_template: "{{ state == 'arming' }}"
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_alarm_exit_delay
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_alarm_state
+                data:
+                  option: "armed_home"
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.lia_alarm_arm_home  # DEPLOY: reset trigger
+              - action: persistent_notification.create
+                data:
+                  title: "Alarm HOME scharf"
+                  message: "Exit-Delay abgebrochen. Perimeter-Ueberwachung aktiv."
+                  notification_id: lia_alarm_status
+
+          # ── ARMED_HOME → ARMED_AWAY (Hochschalten) ────
+          # INFO: CG MEDIUM Fix — ARMED_HOME ↔ ARMED_AWAY Wechsel
+          - conditions:
+              - condition: trigger
+                id: arm_away
+              - condition: template
+                value_template: "{{ state == 'armed_home' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_alarm_state
+                data:
+                  option: "arming"
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_alarm_exit_delay
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_alarm_exit_delay
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.lia_alarm_arm_away  # DEPLOY: reset trigger
+              - action: persistent_notification.create
+                data:
+                  title: "Alarm wird auf AWAY hochgeschaltet..."
+                  message: "Exit-Delay laeuft."
+                  notification_id: lia_alarm_status
+
+          # ── ARMED_AWAY → ARMED_HOME (Runterschalten) ──
+          - conditions:
+              - condition: trigger
+                id: arm_home
+              - condition: template
+                value_template: "{{ state == 'armed_away' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_alarm_state
+                data:
+                  option: "armed_home"
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.lia_alarm_arm_home  # DEPLOY: reset trigger
+              - action: persistent_notification.create
+                data:
+                  title: "Alarm auf HOME runtergeschaltet"
+                  message: "Nur noch Perimeter-Ueberwachung aktiv."
+                  notification_id: lia_alarm_status
+
+          # ── Exit-Delay abgelaufen → ARMED_AWAY ────────
+          - conditions:
+              - condition: trigger
+                id: exit_done
+              - condition: template
+                value_template: "{{ state == 'arming' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_alarm_state
+                data:
+                  option: "armed_away"
+              - action: persistent_notification.create
+                data:
+                  title: "Alarm SCHARF (AWAY)"
+                  message: "System ist vollstaendig scharf gestellt."
+                  notification_id: lia_alarm_status
+
+          # ── Sensor in ARMED/PENDING → check entry/perimeter ──
+          # ── Sensor in ARMED/PENDING → Check Entry/Perimeter ──
+          # INFO: CG HIGH Fix — PENDING + Perimeter wird jetzt beruecksichtigt
+          - conditions:
+              - condition: trigger
+                id: sensor_triggered
+              - condition: template
+                value_template: "{{ state in ['armed_home', 'armed_away', 'pending'] }}"
+            sequence:
+              - choose:
+                  # Perimeter sensor → IMMEDIATE triggered (also from PENDING!)
+                  # Perimeter-Sensor → SOFORT Triggered (auch aus PENDING!)
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ trigger.entity_id in perimeter_sensors }}"
+                    sequence:
+                      - action: timer.cancel
+                        target:
+                          entity_id: timer.lia_alarm_entry_delay
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_alarm_state
+                        data:
+                          option: "triggered"
+                  # Entry sensor → pending (with delay), only when not already PENDING
+                  # Entry-Sensor → Pending (mit Delay), nur wenn nicht schon PENDING
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ trigger.entity_id in entry_sensors and state != 'pending' }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_alarm_state
+                        data:
+                          option: "pending"
+                      - action: timer.cancel
+                        target:
+                          entity_id: timer.lia_alarm_entry_delay
+                      - action: timer.start
+                        target:
+                          entity_id: timer.lia_alarm_entry_delay
+
+          # ── Sensor unavailable while ARMED → notification ──
+          # ── Sensor unavailable bei ARMED → Notification ──
+          # INFO: CG HIGH Fix — Sicherheitsluecke wenn Sensor waehrend ARMED ausfaellt
+          - conditions:
+              - condition: trigger
+                id: sensor_unavailable
+              - condition: template
+                value_template: "{{ state in ['armed_home', 'armed_away', 'pending'] }}"
+            sequence:
+              - action: notify.mobile_app_andy  # DEPLOY: notification target
+                data:
+                  title: "ALARM: Sensor ausgefallen!"
+                  message: "{{ trigger.entity_id }} ist nicht erreichbar. Sicherheitsluecke!"
+                  data:
+                    push:
+                      sound:
+                        name: default
+                        critical: 1
+                        volume: 1.0
+                    priority: high
+                    ttl: 0
+              - action: persistent_notification.create
+                data:
+                  title: "Alarm-Sensor ausgefallen"
+                  message: "{{ trigger.entity_id }} nicht erreichbar bei aktivem Alarm!"
+                  notification_id: lia_alarm_sensor_unavailable
+              # OPTIONAL: Trigger TRIGGERED directly on sensor_unavailable
+              # Uncomment for maximum security:
+              # OPTIONAL: Bei sensor_unavailable direkt TRIGGERED ausloesen
+              # Entkommentieren fuer maximale Sicherheit:
+              # - action: input_select.select_option
+              #   target:
+              #     entity_id: input_select.lia_alarm_state
+              #   data:
+              #     option: "triggered"
+
+          # ── Entry delay expired → TRIGGERED ──────────────
+          # ── Entry-Delay abgelaufen → TRIGGERED ─────────
+          - conditions:
+              - condition: trigger
+                id: entry_expired
+              - condition: template
+                value_template: "{{ state == 'pending' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_alarm_state
+                data:
+                  option: "triggered"
+
+          # ── Person arrives home → auto-disarm ────────────
+          # ── Person kommt heim → Auto-Disarm ────────────
+          - conditions:
+              - condition: trigger
+                id: person_home
+              - condition: template
+                value_template: "{{ state in ['armed_away', 'pending'] }}"
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_alarm_entry_delay
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_alarm_exit_delay
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_alarm_state
+                data:
+                  option: "disarmed"
+
+          # ── Disarm → reset everything ─────────────────
+          # ── Disarm → Alles zuruecksetzen ───────────────
+          - conditions:
+              - condition: trigger
+                id: disarm
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_alarm_exit_delay
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_alarm_entry_delay
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_alarm_siren_timeout
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.lia_alarm_siren
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_alarm_state
+                data:
+                  option: "disarmed"
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.lia_alarm_disarm  # DEPLOY: reset trigger
+              - action: persistent_notification.create
+                data:
+                  title: "Alarm ENTSCHAERFT"
+                  message: "System ist deaktiviert."
+                  notification_id: lia_alarm_status
+
+          # ── Sirene Timeout → Auto-Off ──────────────────
+          # INFO: CG MEDIUM Fix — Sirene max 15min
+          - conditions:
+              - condition: trigger
+                id: siren_timeout
+              - condition: state
+                entity_id: input_boolean.lia_alarm_siren
+                state: "on"
+            sequence:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.lia_alarm_siren
+              - action: persistent_notification.create
+                data:
+                  title: "Sirene Timeout"
+                  message: "Sirene nach 15 Minuten automatisch deaktiviert. Alarm bleibt TRIGGERED."
+                  notification_id: lia_alarm_siren_timeout
+
+          # ── HA restart → full reconciliation ─────────────────
+          # ── HA-Restart → Vollstaendige Reconciliation ──────────
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              # INFO: CG MEDIUM Fix — timer.cancel VOR delay (Race Condition)
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_alarm_exit_delay
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_alarm_entry_delay
+              - delay:
+                  seconds: 15  # INFO: Warte auf Entity-Init
+              - variables:
+                  restart_state: "{{ states('input_select.lia_alarm_state') }}"
+                  # INFO: Check all monitored sensors for open/unavailable
+                  any_sensor_open: >-
+                    {% set ns = namespace(found=false) %}
+                    {% for s in all_sensors %}
+                      {% if states(s) == 'on' %}
+                        {% set ns.found = true %}
+                      {% endif %}
+                    {% endfor %}
+                    {{ ns.found }}
+                  any_sensor_unavailable: >-
+                    {% set ns = namespace(found=false) %}
+                    {% for s in all_sensors %}
+                      {% if states(s) in ['unavailable', 'unknown'] %}
+                        {% set ns.found = true %}
+                      {% endif %}
+                    {% endfor %}
+                    {{ ns.found }}
+              - choose:
+                  # ── ARMING → DISARMED (Exit-Delay verloren, Sicherheit > Komfort) ──
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ restart_state == 'arming' }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_alarm_state
+                        data:
+                          option: "disarmed"
+                      - action: persistent_notification.create
+                        data:
+                          title: "Alarm Reset nach Restart"
+                          message: "Arming wurde durch HA-Restart unterbrochen. System ist DISARMED."
+                          notification_id: lia_alarm_status
+
+                  # ── PENDING → TRIGGERED (Entry-Delay verloren, Sicherheit > Komfort) ──
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ restart_state == 'pending' }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_alarm_state
+                        data:
+                          option: "triggered"
+
+                  # ── TRIGGERED → Sirene neu starten ──
+                  # INFO: CG HIGH Fix — Sirene muss nach Restart neu gestartet werden
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ restart_state == 'triggered' }}"
+                    sequence:
+                      - action: input_boolean.turn_on
+                        target:
+                          entity_id: input_boolean.lia_alarm_siren
+                      - action: timer.cancel
+                        target:
+                          entity_id: timer.lia_alarm_siren_timeout
+                      - action: timer.start
+                        target:
+                          entity_id: timer.lia_alarm_siren_timeout
+                      - action: notify.mobile_app_andy  # DEPLOY: notification target
+                        data:
+                          title: "ALARM nach Restart aktiv!"
+                          message: "Sirene neu gestartet nach HA-Restart."
+                          data:
+                            push:
+                              sound:
+                                name: default
+                                critical: 1
+                                volume: 1.0
+                            priority: high
+                            ttl: 0
+
+                  # ── ARMED_HOME → Sensoren pruefen ──
+                  # INFO: CG HIGH Fix — Sensoren nach Restart validieren
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ restart_state == 'armed_home' }}"
+                    sequence:
+                      - choose:
+                          - conditions:
+                              - condition: template
+                                value_template: "{{ any_sensor_unavailable }}"
+                            sequence:
+                              - action: notify.mobile_app_andy  # DEPLOY
+                                data:
+                                  title: "Alarm: Sensor nach Restart nicht erreichbar"
+                                  message: "Mindestens ein Sensor unavailable bei ARMED_HOME. Pruefen!"
+                                  data:
+                                    priority: high
+                                    ttl: 0
+                          - conditions:
+                              - condition: template
+                                value_template: "{{ any_sensor_open }}"
+                            sequence:
+                              - action: notify.mobile_app_andy  # DEPLOY
+                                data:
+                                  title: "Alarm: Sensor offen nach Restart"
+                                  message: "Mindestens ein Sensor offen bei ARMED_HOME. Pruefen!"
+                                  data:
+                                    priority: high
+                                    ttl: 0
+
+                  # ── ARMED_AWAY → Sensoren + Person pruefen ──
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ restart_state == 'armed_away' }}"
+                    sequence:
+                      - choose:
+                          - conditions:
+                              - condition: template
+                                value_template: "{{ any_sensor_unavailable }}"
+                            sequence:
+                              - action: notify.mobile_app_andy  # DEPLOY
+                                data:
+                                  title: "Alarm: Sensor nach Restart nicht erreichbar"
+                                  message: "Mindestens ein Sensor unavailable bei ARMED_AWAY. Pruefen!"
+                                  data:
+                                    priority: high
+                                    ttl: 0
+                          - conditions:
+                              - condition: template
+                                value_template: "{{ any_sensor_open }}"
+                            sequence:
+                              - action: notify.mobile_app_andy  # DEPLOY
+                                data:
+                                  title: "Alarm: Sensor offen nach Restart"
+                                  message: "Mindestens ein Sensor offen bei ARMED_AWAY. Pruefen!"
+                                  data:
+                                    priority: high
+                                    ttl: 0
+                      # Person-Check
+                      - condition: template
+                        value_template: "{{ states('person.andy') == 'home' }}"
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_alarm_state
+                        data:
+                          option: "disarmed"
+                      - action: persistent_notification.create
+                        data:
+                          title: "Alarm Auto-Disarm nach Restart"
+                          message: "Person ist zuhause. System wurde entschaerft."
+                          notification_id: lia_alarm_status
+
+                  # ── DISARMED → OK, nichts tun ──
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ restart_state == 'disarmed' }}"
+                    sequence: []  # INFO: alles OK
+
+  # ── Triggered → siren + notification ───────────────────────────────
+  # ── Triggered → Sirene + Notification ──────────────────────────────
+  - id: lia_alarm_triggered_actions
+    alias: "Alarm — Triggered Actions"
+    description: "Sirene und Critical Push bei Alarm-Ausloesung"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_select.lia_alarm_state
+        to: "triggered"
+        not_from:
+          - unavailable
+          - unknown
+    actions:
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.lia_alarm_siren
+      # INFO: Sirene-Timeout starten (CG MEDIUM Fix — max 15min)
+      - action: timer.cancel
+        target:
+          entity_id: timer.lia_alarm_siren_timeout
+      - action: timer.start
+        target:
+          entity_id: timer.lia_alarm_siren_timeout
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "ALARM AUSGELOEST"
+          message: "Eindringling erkannt! Sofort pruefen!"
+          data:
+            push:
+              sound:
+                name: default
+                critical: 1
+                volume: 1.0
+            priority: high
+            ttl: 0
+            channel: alarm_stream
+      # OPTIONAL: Turn on all lights
+      # OPTIONAL: Alle Lichter an
+      - action: light.turn_on
+        target:
+          entity_id: all
+        data:
+          brightness_pct: 100
+
+# ── Additional helpers for trigger buttons ────────────────────────────
+# INFO: These input_booleans serve as triggers for arm/disarm commands.
+# Alternatively use an input_select with "arm_away"/"arm_home"/"disarm"
+# options, or direct service calls via dashboard/NFC.
+# ── Zusaetzliche Helper fuer Trigger-Buttons ─────────────────────────
+# INFO: Diese input_booleans dienen als Trigger fuer arm/disarm Kommandos.
+# Alternativ kann auch ein input_select mit "arm_away"/"arm_home"/"disarm"
+# Options verwendet werden, oder service calls direkt via Dashboard/NFC.
+input_boolean:
+  lia_alarm_arm_away:
+    name: "Alarm Scharf (Away)"
+    icon: mdi:shield-lock
+  lia_alarm_arm_home:
+    name: "Alarm Scharf (Home)"
+    icon: mdi:shield-home
+  lia_alarm_disarm:
+    name: "Alarm Entschaerfen"
+    icon: mdi:shield-off

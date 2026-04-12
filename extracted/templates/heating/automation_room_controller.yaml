@@ -1,0 +1,421 @@
+# INFO: LIA Muster — Raum-Controller (Zonen-Logik)
+# INFO: Domain: heizung / control
+# INFO: Level: Automation (Phase 3.1 + 3.2)
+# INFO: Prerequisite: helper_predictive_leadtime, helper_hysteresis_etrv,
+#       helper_thermal_inertia deployed
+#
+# Central room controller that sits between schedule and physical devices.
+# One instance per room/zone. Decides WHEN and HOW MUCH to heat based on:
+# - Room type (radiator vs FBH)
+# - Predictive lead time (Phase 2)
+# - Hysteresis profile (Phase 1)
+# - Current conditions (indoor/outdoor temp, valve state)
+#
+# Zentraler Raum-Controller zwischen Zeitplan und physischen Geraeten.
+# Eine Instanz pro Raum/Zone. Entscheidet WANN und WIE STARK geheizt wird:
+# - Raumtyp (Radiator vs FBH)
+# - Praediktive Vorlaufzeit (Phase 2)
+# - Hysterese-Profil (Phase 1)
+# - Aktuelle Bedingungen (Innen-/Aussentemp, Ventilzustand)
+#
+# KEY DIFFERENCE Radiator vs FBH:
+# Radiator: fast response → react to current delta, compensate hysteresis
+# FBH: slow response → anticipate, avoid overshoot, never boost
+
+# ── Input helpers (per room) ───────────────────────────────────────────
+input_select:
+  wohnzimmer_ctrl_mode:  # DEPLOY: Raum
+    name: "Wohnzimmer Steuerungsmodus"  # DEPLOY
+    options:
+      - auto
+      - comfort
+      - eco
+      - frost
+      - boost
+      - "off"
+    icon: mdi:thermostat
+
+  wohnzimmer_ctrl_state:  # DEPLOY: Raum
+    name: "Wohnzimmer Controller-Status"  # DEPLOY
+    options:
+      - idle
+      - preheating
+      - heating
+      - holding
+      - cooling_down
+      - overshoot_guard
+      - boost_active
+      - frost_protect
+      - "off"
+    icon: mdi:state-machine
+
+input_number:
+  wohnzimmer_ctrl_temp_comfort:  # DEPLOY: Raum
+    name: "Wohnzimmer Komfort-Temperatur"  # DEPLOY
+    min: 16
+    max: 26
+    step: 0.5
+    unit_of_measurement: "°C"
+    icon: mdi:sofa
+
+  wohnzimmer_ctrl_temp_eco:  # DEPLOY: Raum
+    name: "Wohnzimmer Eco-Temperatur"  # DEPLOY
+    min: 14
+    max: 22
+    step: 0.5
+    unit_of_measurement: "°C"
+    icon: mdi:leaf
+
+  wohnzimmer_ctrl_temp_frost:  # DEPLOY: Raum
+    name: "Wohnzimmer Frostschutz-Temperatur"  # DEPLOY
+    min: 4
+    max: 12
+    step: 0.5
+    unit_of_measurement: "°C"
+    icon: mdi:snowflake
+
+  wohnzimmer_ctrl_overshoot_offset:  # DEPLOY: Raum
+    name: "Wohnzimmer Overshoot-Offset"  # DEPLOY
+    min: 0
+    max: 3
+    step: 0.1
+    unit_of_measurement: "°C"
+    icon: mdi:arrow-up-bold
+    # INFO: FBH only. How many degrees BEFORE target to stop heating.
+    # Thermal mass carries the rest. Default 0.5-1.0 for FBH, 0 for radiator.
+
+input_boolean:
+  wohnzimmer_ctrl_enabled:  # DEPLOY: Raum
+    name: "Wohnzimmer Controller aktiv"  # DEPLOY
+    icon: mdi:power
+
+timer:
+  wohnzimmer_ctrl_boost:  # DEPLOY: Raum
+    name: "Wohnzimmer Boost Timer"  # DEPLOY
+    duration: "00:30:00"
+    icon: mdi:fire
+
+# ── Template sensors (controller logic) ────────────────────────────────
+template:
+  - sensor:
+      # Effective target temperature (considers mode + type)
+      # Effektive Zieltemperatur (beruecksichtigt Modus + Typ)
+      - name: "Wohnzimmer Zieltemperatur"  # DEPLOY
+        unique_id: lia_wohnzimmer_ctrl_target  # DEPLOY
+        unit_of_measurement: "°C"
+        device_class: temperature
+        icon: mdi:target
+        state: >-
+          {% set mode = states('input_select.wohnzimmer_ctrl_mode') %}
+          {# DEPLOY: Raum #}
+          {% set typ = states('input_select.wohnzimmer_heizungstyp') %}
+          {# DEPLOY: from predictive_leadtime #}
+          {% set overshoot = states('input_number.wohnzimmer_ctrl_overshoot_offset') | float(0) %}
+          {# DEPLOY: Raum #}
+          {% if mode == 'comfort' or mode == 'auto' %}
+            {% set base = states('input_number.wohnzimmer_ctrl_temp_comfort') | float(21) %}
+            {# FBH: subtract overshoot offset to stop early (thermal mass carries) #}
+            {% if typ == 'fbh' %}
+              {{ (base - overshoot) | round(1) }}
+            {% else %}
+              {{ base }}
+            {% endif %}
+          {% elif mode == 'eco' %}
+            {{ states('input_number.wohnzimmer_ctrl_temp_eco') | float(17) }}
+          {% elif mode == 'frost' %}
+            {{ states('input_number.wohnzimmer_ctrl_temp_frost') | float(8) }}
+          {% elif mode == 'boost' %}
+            {# Radiator: max temp. FBH: comfort + 1 (boost is limited for FBH) #}
+            {% if typ == 'fbh' %}
+              {{ (states('input_number.wohnzimmer_ctrl_temp_comfort') | float(21) + 1) | round(1) }}
+            {% else %}
+              {{ states('input_number.wohnzimmer_ctrl_temp_comfort') | float(21) + 3 }}
+            {% endif %}
+          {% elif mode == 'off' %}
+            5
+          {% else %}
+            {{ states('input_number.wohnzimmer_ctrl_temp_comfort') | float(21) }}
+          {% endif %}
+
+      # Controller decision: what should happen now?
+      # Controller-Entscheidung: was soll jetzt passieren?
+      - name: "Wohnzimmer Controller Aktion"  # DEPLOY
+        unique_id: lia_wohnzimmer_ctrl_action  # DEPLOY
+        icon: mdi:cog-play
+        state: >-
+          {% set enabled = is_state('input_boolean.wohnzimmer_ctrl_enabled', 'on') %}
+          {# DEPLOY: Raum #}
+          {% set mode = states('input_select.wohnzimmer_ctrl_mode') %}
+          {% set typ = states('input_select.wohnzimmer_heizungstyp') %}
+          {# DEPLOY: from predictive_leadtime #}
+          {% set current = states('sensor.wohnzimmer_temperatur') | float(none) %}
+          {# DEPLOY: temperature sensor #}
+          {% set target = states('sensor.wohnzimmer_zieltemperatur') | float(21) %}
+          {# DEPLOY: target sensor above #}
+          {% set delta = target - current if current is not none else 0 %}
+          {% set hysterese = states('sensor.wohnzimmer_hysterese_breite') | float(0.5) %}
+          {# DEPLOY: from hysteresis_etrv #}
+          {% set overshoot = states('input_number.wohnzimmer_ctrl_overshoot_offset') | float(0) %}
+          {% if not enabled or mode == 'off' %}
+            off
+          {% elif mode == 'frost' %}
+            {% if current is not none and current < target %}heat
+            {% else %}idle{% endif %}
+          {% elif mode == 'boost' %}
+            heat_max
+          {% elif typ == 'fbh' %}
+            {# FBH LOGIC: anticipate, avoid overshoot #}
+            {% if delta > 1.0 %}heat
+            {% elif delta > 0.2 %}heat_low
+            {% elif delta > -overshoot %}idle
+            {% else %}idle{% endif %}
+          {% else %}
+            {# RADIATOR LOGIC: react to delta, compensate hysteresis #}
+            {% set half_hyst = hysterese / 2 %}
+            {% if delta > half_hyst %}heat
+            {% elif delta > 0 %}heat
+            {% elif delta > -half_hyst %}idle
+            {% else %}idle{% endif %}
+          {% endif %}
+        attributes:
+          mode: "{{ states('input_select.wohnzimmer_ctrl_mode') }}"  # DEPLOY
+          typ: "{{ states('input_select.wohnzimmer_heizungstyp') }}"  # DEPLOY
+          target: "{{ states('sensor.wohnzimmer_zieltemperatur') }}"  # DEPLOY
+          current: "{{ states('sensor.wohnzimmer_temperatur') }}"  # DEPLOY
+          delta: >-
+            {% set t = states('sensor.wohnzimmer_zieltemperatur') | float(21) %}
+            {% set c = states('sensor.wohnzimmer_temperatur') | float(20) %}
+            {{ (t - c) | round(2) }}
+          hysterese: "{{ states('sensor.wohnzimmer_hysterese_breite') }}"  # DEPLOY
+
+# ── Automations ────────────────────────────────────────────────────────
+automation:
+  # Main control loop: apply controller decision to climate entity
+  # Haupt-Regelschleife: Controller-Entscheidung auf climate Entity anwenden
+  - alias: "Wohnzimmer Controller Regelschleife"  # DEPLOY
+    id: lia_wohnzimmer_ctrl_loop  # DEPLOY
+    trigger:
+      - platform: state
+        entity_id: sensor.wohnzimmer_controller_aktion  # DEPLOY
+        not_from:
+          - "unavailable"
+          - "unknown"
+    condition:
+      - condition: state
+        entity_id: input_boolean.wohnzimmer_ctrl_enabled  # DEPLOY
+        state: "on"
+    action:
+      - choose:
+          # OFF → turn off climate
+          - conditions:
+              - condition: state
+                entity_id: sensor.wohnzimmer_controller_aktion  # DEPLOY
+                state: "off"
+            sequence:
+              - action: climate.set_hvac_mode
+                target:
+                  entity_id: climate.wohnzimmer  # DEPLOY
+                data:
+                  hvac_mode: "off"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.wohnzimmer_ctrl_state  # DEPLOY
+                data:
+                  option: "off"
+
+          # HEAT_MAX → radiator boost (full power)
+          - conditions:
+              - condition: state
+                entity_id: sensor.wohnzimmer_controller_aktion  # DEPLOY
+                state: "heat_max"
+            sequence:
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.wohnzimmer  # DEPLOY
+                data:
+                  temperature: "{{ states('sensor.wohnzimmer_zieltemperatur') | float(24) }}"
+                  hvac_mode: heat
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.wohnzimmer_ctrl_state  # DEPLOY
+                data:
+                  option: "boost_active"
+
+          # HEAT → normal heating at target
+          - conditions:
+              - condition: state
+                entity_id: sensor.wohnzimmer_controller_aktion  # DEPLOY
+                state: "heat"
+            sequence:
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.wohnzimmer  # DEPLOY
+                data:
+                  temperature: "{{ states('sensor.wohnzimmer_zieltemperatur') | float(21) }}"
+                  hvac_mode: heat
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.wohnzimmer_ctrl_state  # DEPLOY
+                data:
+                  option: "heating"
+
+          # HEAT_LOW → FBH gentle heating (target - small offset to avoid overshoot)
+          - conditions:
+              - condition: state
+                entity_id: sensor.wohnzimmer_controller_aktion  # DEPLOY
+                state: "heat_low"
+            sequence:
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.wohnzimmer  # DEPLOY
+                data:
+                  temperature: >-
+                    {{ (states('sensor.wohnzimmer_zieltemperatur') | float(21) - 0.5) | round(1) }}
+                  hvac_mode: heat
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.wohnzimmer_ctrl_state  # DEPLOY
+                data:
+                  option: "holding"
+
+          # IDLE → maintain current state, don't actively heat
+          - conditions:
+              - condition: state
+                entity_id: sensor.wohnzimmer_controller_aktion  # DEPLOY
+                state: "idle"
+            sequence:
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.wohnzimmer  # DEPLOY
+                data:
+                  temperature: "{{ states('sensor.wohnzimmer_zieltemperatur') | float(21) }}"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.wohnzimmer_ctrl_state  # DEPLOY
+                data:
+                  option: "idle"
+
+  # Boost timer: auto-cancel boost after timer expires
+  # Boost-Timer: Boost automatisch beenden nach Ablauf
+  - alias: "Wohnzimmer Controller Boost Ende"  # DEPLOY
+    id: lia_wohnzimmer_ctrl_boost_end  # DEPLOY
+    trigger:
+      - platform: event
+        event_type: timer.finished
+        event_data:
+          entity_id: timer.wohnzimmer_ctrl_boost  # DEPLOY
+    action:
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.wohnzimmer_ctrl_mode  # DEPLOY
+        data:
+          option: "auto"
+
+  # Boost activation: start timer when mode switches to boost
+  # Boost-Aktivierung: Timer starten wenn Modus auf boost wechselt
+  - alias: "Wohnzimmer Controller Boost Start"  # DEPLOY
+    id: lia_wohnzimmer_ctrl_boost_start  # DEPLOY
+    trigger:
+      - platform: state
+        entity_id: input_select.wohnzimmer_ctrl_mode  # DEPLOY
+        to: "boost"
+        not_from:
+          - "unavailable"
+          - "unknown"
+    condition:
+      - condition: template
+        value_template: >-
+          {# FBH: warn user that boost is limited #}
+          {{ true }}
+    action:
+      - action: timer.start
+        target:
+          entity_id: timer.wohnzimmer_ctrl_boost  # DEPLOY
+      # FBH notification: boost is limited
+      - condition: state
+        entity_id: input_select.wohnzimmer_heizungstyp  # DEPLOY
+        state: "fbh"
+      - action: notify.persistent_notification
+        data:
+          title: "⚠️ FBH Boost begrenzt"
+          message: >-
+            {{ 'Wohnzimmer' }}: Fußbodenheizung — Boost nur +1°C über Komfort.
+            Volle Wirkung erst nach {{ states('sensor.wohnzimmer_vorlaufzeit_praediktiv') | float(0) | round(0) }} Minuten.
+            {# DEPLOY: Raum + predictive lead time sensor #}
+
+  # Schedule integration: switch mode based on schedule
+  # Zeitplan-Integration: Modus wechseln basierend auf Zeitplan
+  - alias: "Wohnzimmer Controller Zeitplan"  # DEPLOY
+    id: lia_wohnzimmer_ctrl_schedule  # DEPLOY
+    trigger:
+      - platform: state
+        entity_id: schedule.wohnzimmer_heizung  # DEPLOY: schedule entity
+        not_from:
+          - "unavailable"
+          - "unknown"
+    condition:
+      - condition: state
+        entity_id: input_select.wohnzimmer_ctrl_mode  # DEPLOY
+        state: "auto"
+      - condition: state
+        entity_id: input_boolean.lia_vacation_mode
+        state: "off"
+    action:
+      - choose:
+          - conditions:
+              - condition: state
+                entity_id: schedule.wohnzimmer_heizung  # DEPLOY
+                state: "on"
+            sequence:
+              # Schedule says heat → but check if we should preheat
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.wohnzimmer  # DEPLOY
+                data:
+                  temperature: >-
+                    {{ states('sensor.wohnzimmer_zieltemperatur') | float(21) }}
+                  hvac_mode: heat
+        default:
+          # Schedule says off → eco
+          - action: climate.set_temperature
+            target:
+              entity_id: climate.wohnzimmer  # DEPLOY
+            data:
+              temperature: >-
+                {{ states('input_number.wohnzimmer_ctrl_temp_eco') | float(17) }}
+
+  # Preheat integration: start heating before schedule based on lead time
+  # Vorlauf-Integration: vor Zeitplan aufheizen basierend auf Vorlaufzeit
+  - alias: "Wohnzimmer Controller Vorlauf"  # DEPLOY
+    id: lia_wohnzimmer_ctrl_preheat  # DEPLOY
+    trigger:
+      - platform: template
+        value_template: >-
+          {% set start = states('sensor.wohnzimmer_heizung_starten_um') %}
+          {# DEPLOY: preheat start sensor from predictive_leadtime #}
+          {% if start not in ['unknown', 'unavailable'] %}
+            {{ now() >= as_datetime(start) }}
+          {% else %}false{% endif %}
+    condition:
+      - condition: state
+        entity_id: input_select.wohnzimmer_ctrl_mode  # DEPLOY
+        state: "auto"
+      - condition: state
+        entity_id: input_boolean.lia_vacation_mode
+        state: "off"
+      # Only preheat if schedule is currently off (otherwise already heating)
+      - condition: state
+        entity_id: schedule.wohnzimmer_heizung  # DEPLOY
+        state: "off"
+    action:
+      - action: climate.set_temperature
+        target:
+          entity_id: climate.wohnzimmer  # DEPLOY
+        data:
+          temperature: "{{ states('sensor.wohnzimmer_zieltemperatur') | float(21) }}"
+          hvac_mode: heat
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.wohnzimmer_ctrl_state  # DEPLOY
+        data:
+          option: "preheating"

@@ -1,0 +1,53 @@
+# L0 — Zonen-Presence-Helper (Multi-Person)
+# lily-agent · CLAUDE_PRESENCE.md
+# Quelle: Blackshome Zone Presence Blueprint
+#
+# Platzhalter:
+#   <persons>           — [person.max, person.anna]
+#   <zone_entity>       — zone.home (oder zone.work etc.)
+#   <min_count>         — Mindestanzahl Personen in Zone (typisch: 1)
+#   <presence_helper>   — input_boolean.zuhause_belegt
+#
+# Hinweise:
+#   - person.xxx State = Zone-Name (z.B. "home", "work", "not_home")
+#   - Zone-Name aus entity_id: zone.home → "home"
+#   - min_count=1: Jemand in Zone. min_count=N: Mindestens N Personen
+#   - mode: queued verhindert Race-Conditions bei gleichzeitiger Ankunft
+
+automation:
+  - alias: "Presence Helper aktualisieren"
+    id: presence_zone_helper_update
+    description: "Person betritt/verlässt Zone → Presence-Helper aktualisieren"
+    mode: queued
+    max: 5
+    trigger:
+      - trigger: state
+        entity_id: <persons>
+        not_from:
+          - unavailable
+          - unknown
+    variables:
+      zone_name: "{{ '<zone_entity>'.split('.')[-1] }}"
+      persons_list: <persons>
+      persons_in_zone: >
+        {{ expand(persons_list)
+           | selectattr('state', 'eq', zone_name)
+           | list | length }}
+    action:
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ persons_in_zone >= <min_count> }}"
+            sequence:
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.<presence_helper>
+        default:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: input_boolean.<presence_helper>
+
+input_boolean:
+  <presence_helper>:
+    name: "Zone besetzt"
+    icon: mdi:home-account

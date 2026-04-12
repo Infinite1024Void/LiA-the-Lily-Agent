@@ -1,0 +1,114 @@
+# INFO: LIA Muster — Wecklicht mit Sonnenaufgangs-Effekt
+# INFO: Domain: licht
+# INFO: Level: L0
+# INFO: Community-Equivalent: Wake-up Light Alarm (sbyx, 329k Views)
+# INFO: Pattern: Alarm-Zeit → Brightness-Ramp von 0→100% über X Minuten
+# INFO: Prerequisite: light mit brightness + color_temp Support, input_datetime
+#
+# The light ramps up over a configurable duration from warm/dim
+# to cool/bright — simulates a natural sunrise.
+# Manual turn-off aborts the ramp.
+# Das Licht faehrt ueber eine konfigurierbare Dauer von warm/dunkel
+# zu kalt/hell hoch — simuliert einen natuerlichen Sonnenaufgang.
+# Bei manuellem Ausschalten bricht die Rampe ab.
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_datetime:
+  lia_wakeup_alarm_time:  # DEPLOY: lia_XX_RAUM_wakeup_alarm_time
+    name: "Weckzeit"
+    has_date: false
+    has_time: true
+
+input_number:
+  lia_wakeup_duration_min:  # DEPLOY: lia_XX_RAUM_wakeup_duration_min
+    name: "Sunrise-Dauer (Minuten)"
+    min: 5
+    max: 60
+    step: 5
+    # Kein initial: — AP-10. DEPLOY: sunrise duration via HA UI setzen
+    unit_of_measurement: "min"
+
+input_boolean:
+  lia_wakeup_enabled:  # DEPLOY: lia_XX_RAUM_wakeup_enabled
+    name: "Wecklicht aktiv"
+    icon: mdi:alarm
+
+# ── Automation ───────────────────────────────────────────────────────
+automation:
+  - id: lia_06_schlafzimmer_wakeup_sunrise  # DEPLOY: lia_XX_RAUM_wakeup_sunrise
+    alias: "06 Schlafzimmer — Wecklicht Sunrise"  # DEPLOY: room name
+    description: "Simulierter Sonnenaufgang als Wecklicht"
+    mode: single
+    triggers:
+      - trigger: time
+        at: input_datetime.lia_wakeup_alarm_time  # DEPLOY: match helper above
+        id: alarm_time
+      # Recovery after HA restart: If sunrise ramp was running, set light to target value
+      # Recovery nach HA-Restart: Wenn Sunrise-Rampe lief, Licht auf Zielwert setzen
+      - trigger: homeassistant
+        event: start
+        id: ha_restart
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_wakeup_enabled  # DEPLOY: match helper above
+        state: "on"
+    actions:
+      # ── HA restart recovery: Set light to final value if ramp was interrupted ──
+      # ── HA-Restart Recovery: Licht auf Endwert setzen wenn Rampe unterbrochen ──
+      - choose:
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              - condition: template
+                value_template: >-
+                  {% set alarm = states('input_datetime.lia_wakeup_alarm_time') %}
+                  {% set dur = states('input_number.lia_wakeup_duration_min') | int(20) %}
+                  {% set alarm_ts = today_at(alarm) | as_timestamp %}
+                  {% set now_ts = as_timestamp(now()) %}
+                  {{ alarm_ts <= now_ts <= (alarm_ts + dur * 60) }}
+              - action: light.turn_on
+                target:
+                  entity_id: light.schlafzimmer_decke  # DEPLOY: light entity
+                data:
+                  brightness_pct: 100
+                  color_temp_kelvin: 4500
+      - condition: trigger
+        id: alarm_time
+      - variables:
+          duration_min: "{{ states('input_number.lia_wakeup_duration_min') | int(20) }}"
+          # DEPLOY: match helper names above
+          steps: 20  # INFO: 20 Schritte = alle 1-3 Min ein Update
+          light_entity: light.schlafzimmer_decke  # DEPLOY: light entity
+          kelvin_start: 2200   # INFO: Warmweiss (Kerze)
+          kelvin_end: 4500     # INFO: Neutralweiss (Morgen)
+          brightness_start: 1  # INFO: Minimal sichtbar
+          brightness_end: 100  # INFO: Voll hell
+      # INFO: Licht initial einschalten mit Minimalwerten
+      - action: light.turn_on
+        target:
+          entity_id: "{{ light_entity }}"
+        data:
+          brightness_pct: "{{ brightness_start }}"
+          color_temp_kelvin: "{{ kelvin_start }}"
+      # INFO: Schrittweise hochfahren
+      - repeat:
+          count: "{{ steps }}"
+          sequence:
+            - delay:
+                seconds: "{{ ((duration_min * 60) / steps) | int }}"
+            # Abort check: Light manually turned off?
+            # Abbruch-Check: Licht manuell ausgeschaltet?
+            - condition: state
+              entity_id: "{{ light_entity }}"
+              state: "on"
+            - variables:
+                progress: "{{ (repeat.index / steps) }}"
+                current_brightness: "{{ (brightness_start + (brightness_end - brightness_start) * progress) | int }}"
+                current_kelvin: "{{ (kelvin_start + (kelvin_end - kelvin_start) * progress) | int }}"
+            - action: light.turn_on
+              target:
+                entity_id: "{{ light_entity }}"
+              data:
+                brightness_pct: "{{ current_brightness }}"
+                color_temp_kelvin: "{{ current_kelvin }}"

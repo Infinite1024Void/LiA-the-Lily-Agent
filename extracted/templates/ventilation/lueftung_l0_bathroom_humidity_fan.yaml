@@ -1,0 +1,99 @@
+# INFO: LIA Muster — Bad-Luefter nach Feuchtigkeitsspitze (Derivative)
+# INFO: Domain: lueftung
+# INFO: Level: L0
+# INFO: Community-Equivalent: Bathroom Humidity Exhaust Fan (Blacky, 173k Views)
+# INFO: Pattern: dRH/dt > threshold → Fan ON, dRH/dt < threshold → delay → Fan OFF
+# INFO: Prerequisite: sensor.humidity (Bad), switch/fan entity
+#
+# Detects humidity EVENTS (showering) based on the rate of change,
+# not based on absolute value. Therefore independent of seasonal baseline.
+# Derivative sensor built in as helper.
+# Erkennt Feuchtigkeits-EVENTS (Duschen) anhand der Aenderungsrate,
+# nicht anhand des Absolutwerts. Dadurch unabhaengig von Jahreszeit-Baseline.
+# Derivative-Sensor als Helper eingebaut.
+
+# ── Helper: Derivative (Feuchte-Aenderungsrate) ─────────────────────
+sensor:
+  - platform: derivative
+    name: "Bad Feuchte Aenderung"  # DEPLOY: room name
+    source: sensor.bad_luftfeuchte  # DEPLOY: humidity sensor
+    unit_time: min
+    time_window:
+      minutes: 5  # INFO: 5min Fenster glaettet Rauschen
+    round: 2
+
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  - id: lia_05_bad_luefter_an  # DEPLOY: lia_XX_RAUM_luefter_an
+    alias: "05 Bad — Luefter AN (Feuchte steigt)"
+    description: "Luefter einschalten bei schnellem Feuchtigkeitsanstieg"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.bad_feuchte_aenderung  # DEPLOY: derivative sensor
+        above: 1.5  # DEPLOY: rising threshold (%/min, 1.5 = Dusche erkannt)
+    conditions:
+      # Only if fan is not already on
+      # Nur wenn Luefter nicht schon an
+      - condition: state
+        entity_id: switch.bad_luefter  # DEPLOY: fan entity
+        state: "off"
+    actions:
+      - action: switch.turn_on
+        target:
+          entity_id: switch.bad_luefter  # DEPLOY: fan entity
+
+  - id: lia_05_bad_luefter_aus  # DEPLOY: lia_XX_RAUM_luefter_aus
+    alias: "05 Bad — Luefter AUS (Feuchte sinkt)"
+    description: "Luefter ausschalten wenn Feuchte nicht mehr steigt"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.bad_feuchte_aenderung  # DEPLOY: derivative sensor
+        below: 0.0  # DEPLOY: falling threshold (0 = Feuchte sinkt)
+        for:
+          minutes: 5  # DEPLOY: delay before off (5min = Nachtrocknung)
+    conditions:
+      - condition: state
+        entity_id: switch.bad_luefter  # DEPLOY: fan entity
+        state: "on"
+    actions:
+      - action: switch.turn_off
+        target:
+          entity_id: switch.bad_luefter  # DEPLOY: fan entity
+
+  - id: lia_05_bad_luefter_max  # DEPLOY: lia_XX_RAUM_luefter_max
+    alias: "05 Bad — Luefter Max-Laufzeit"
+    description: "Sicherheitsabschaltung nach 45min"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: switch.bad_luefter  # DEPLOY: fan entity
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+        for:
+          minutes: 45  # DEPLOY: max runtime
+    actions:
+      - action: switch.turn_off
+        target:
+          entity_id: switch.bad_luefter  # DEPLOY: fan entity
+
+  # OPTIONAL: Emergency trigger when absolute humidity exceeds 80%
+  # OPTIONAL: Notfall-Trigger bei absoluter Feuchte ueber 80%
+  - id: lia_05_bad_luefter_notfall  # DEPLOY: lia_XX_RAUM_luefter_notfall
+    alias: "05 Bad — Luefter Notfall (Feuchte >80%)"
+    description: "Luefter sofort an bei extremer Feuchte"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.bad_luftfeuchte  # DEPLOY: humidity sensor
+        above: 80  # DEPLOY: emergency threshold (%)
+        for:
+          minutes: 2
+    conditions: []
+    actions:
+      - action: switch.turn_on
+        target:
+          entity_id: switch.bad_luefter  # DEPLOY: fan entity

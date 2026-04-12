@@ -1,0 +1,60 @@
+# INFO: LIA Muster — Bewegungslicht L0
+# INFO: Domain: licht
+# INFO: Level: L0 (stateless, kein input_select)
+# INFO: Community-Equivalent: Motion Light (freakshock88, 218k Views)
+# INFO: Pattern: Motion on → Gate → Light on → Wait no-motion → Light off
+# INFO: Prerequisite: binary_sensor mit device_class motion/occupancy
+#
+# Simplest motion light. Claude replaces DEPLOY values
+# based on lia scan result. Defaults work immediately.
+# Einfachstes Bewegungslicht. Claude ersetzt die DEPLOY-Werte
+# basierend auf lia scan Ergebnis. Defaults funktionieren sofort.
+
+automation:
+  - id: lia_05_bad_motion_light_on    # DEPLOY: lia_XX_RAUM_motion_light_on
+    alias: "05 Bad — Bewegungslicht AN"  # DEPLOY: room name
+    description: "Licht bei Bewegung einschalten"
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.bad_bewegung  # DEPLOY: motion sensor for this room
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      # OPTIONAL: Lux-Gate (entfernen wenn kein Lux-Sensor vorhanden)
+      - condition: numeric_state
+        entity_id: sensor.bad_lux  # DEPLOY: illuminance sensor (or remove block)
+        below: 40                  # DEPLOY: lux threshold (see lia sensor-lookup)
+    actions:
+      - action: light.turn_on
+        target:
+          entity_id: light.bad_decke  # DEPLOY: light entity for this room
+        data:
+          brightness_pct: 100  # DEPLOY: brightness (100=day, 30=night)
+          # OPTIONAL: color_temp_kelvin: 4000
+
+  - id: lia_05_bad_motion_light_off    # DEPLOY: lia_XX_RAUM_motion_light_off
+    alias: "05 Bad — Bewegungslicht AUS"  # DEPLOY: room name
+    description: "Licht nach Bewegungsende ausschalten"
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.bad_bewegung  # DEPLOY: same motion sensor
+        to: "off"
+        not_from:
+          - unavailable
+          - unknown
+    actions:
+      - delay:
+          seconds: 30  # DEPLOY: grace time (see lia sensor-lookup for dead time)
+      # INFO: AP-01 erlaubt delay < 60s. Fuer laengere Zeiten Timer verwenden.
+      # Race guard: Motion may have returned during delay
+      # Race-Guard: Motion koennte waehrend delay zurueckgekehrt sein
+      - condition: state
+        entity_id: binary_sensor.bad_bewegung  # DEPLOY: same motion sensor
+        state: "off"
+      - action: light.turn_off
+        target:
+          entity_id: light.bad_decke  # DEPLOY: same light entity

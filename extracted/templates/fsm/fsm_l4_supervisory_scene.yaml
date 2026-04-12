@@ -1,0 +1,635 @@
+# fsm_l4_supervisory_scene.yaml
+# FSM L4 — Supervisory Szenen-FSM (Wohnzimmer, komplexe Szenarien)
+# L4 = L3 + 3-Schichten-Trennung + Event-Bus + Single Writer Rule
+#
+# ARCHITEKTUR (KB Abschnitt H.1, v0.9.2 normativ):
+#   Schicht 1 — Input Adapter:   kennt Hardware, erzeugt abstrakte Events via event_type:
+#   Schicht 2 — FSM Core:        schreibt AUSSCHLIESSLICH input_select + input_text (Fehlerbus)
+#                                 KEINE timer.*, light.*, scene.*, switch.* Aktionen
+#   Schicht 3 — Action Handler:  führt Hardware- und Timer-Aktionen aus (reagiert auf FSM-State)
+#                                 schreibt KEINEN FSM-State zurück (Single Writer Rule)
+#
+# ANPASSEN:
+#   XX    → Raumkürzel (01, 02 ...)
+#   RAUM  → Raumname
+#   <sensor_entity>     → Bewegungsmelder
+#   <light_entity>      → Licht-/Szenen-Gruppe
+#   <scene_active>      → HA-Szene für ACTIVE-Zustand
+#   <scene_cooldown>    → HA-Szene für COOLDOWN (gedimmtes Licht)
+#
+# FSM Engineering Standard for HA OS v0.9.2 — FIL-Level: L4
+# K-07: Fehlersignal-Kanal via input_text.fsm_error_bus_* (v0.9.2 normativ gelöst)
+# smarthomelily | GNU GPL v3
+
+# ── Helpers ──────────────────────────────────────────────────────
+
+input_select:
+  fsm_XX_RAUM_motion_state:
+    options: [OFF, ACTIVE, COOLDOWN, MANUAL_ON, MANUAL_OFF, DEGRADED]
+    # KEIN initial: (AP-10)
+    # DEGRADED: optionaler Fehlerzustand (v0.9.2 K-07)
+
+input_text:
+  fsm_error_bus_XX_RAUM:
+    name: "FSM Fehlerbus RAUM"
+    max: 255
+    # Fehlersignal-Kanal (v0.9.2 K-07): Schicht 2 schreibt, Schicht 3 liest
+    # Format: "TIMESTAMP|CODE|DETAIL"
+    # Rückkehr DEGRADED→OFF: Nutzer bestätigt oder Auto-Timer nach Fehlerauflösung
+
+input_boolean:
+  fsm_XX_RAUM_action_in_progress: {}  # Technisches Flag (K-D06)
+
+input_number:
+  fsm_XX_RAUM_sensor_dead_time:
+    name: "RAUM Sensor Totzeit"
+    min: 10
+    max: 900
+    step: 10
+    unit_of_measurement: s
+    mode: box
+    # KEIN initial: — aus Hardware-Konfiguration setzen (KB D.6)
+    icon: mdi:timer-sand
+
+timer:
+  # Timer werden in Schicht 3 verwaltet, hier nur Definitionen
+  fsm_XX_RAUM_active_grace: {}
+  fsm_XX_RAUM_cooldown: {}
+  fsm_XX_RAUM_degraded_auto_recover: {}  # Auto-Rückkehr DEGRADED→OFF nach Timeout
+
+# ────────────────────────────────────────────────────────────────
+# SCHICHT 1 — INPUT ADAPTER
+# Kennt Hardware-Entities, erzeugt abstrakte Events für Schicht 2
+# Darf KEINEN FSM-State lesen oder schreiben
+# ────────────────────────────────────────────────────────────────
+
+automation:
+  - alias: "XX_RAUM_L4_S1_InputAdapter"
+    description: "L4 Schicht 1 — Input Adapter: Hardware → Events (v0.9.2)"
+    mode: queued
+    max: 10
+
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.<sensor_entity>
+        to: "on"
+        not_from: [unavailable, unknown]
+        id: sensor_on
+
+      - trigger: state
+        entity_id: binary_sensor.<sensor_entity>
+        to: "off"
+        not_from: [unavailable, unknown]
+        id: sensor_off
+
+      - trigger: state
+        entity_id: light.<light_entity>
+        not_from: [unavailable, unknown]
+        id: light_changed
+
+      - trigger: event
+        event_type: homeassistant_started
+        id: ha_started
+
+    actions:
+      - choose:
+          # Bewegung erkannt → abstraktes motion_on Event
+          - conditions:
+              - condition: trigger
+                id: sensor_on
+            sequence:
+              - event: fsm_XX_RAUM_input
+                event_data: { event: motion_on }
+
+          # Bewegung weg → abstraktes motion_off Event
+          - conditions:
+              - condition: trigger
+                id: sensor_off
+            sequence:
+              - event: fsm_XX_RAUM_input
+                event_data: { event: motion_off }
+
+          # Licht-Änderung → manuell_on oder manuell_off (mit Flag-Check)
+          - conditions:
+              - condition: trigger
+                id: light_changed
+              - condition: state
+                entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+                state: "off"
+              - condition: template
+                value_template: "{{ trigger.to_state.state == 'on' }}"
+            sequence:
+              - event: fsm_XX_RAUM_input
+                event_data: { event: manual_on }
+
+          - conditions:
+              - condition: trigger
+                id: light_changed
+              - condition: state
+                entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+                state: "off"
+              - condition: template
+                value_template: "{{ trigger.to_state.state == 'off' }}"
+            sequence:
+              - event: fsm_XX_RAUM_input
+                event_data: { event: manual_off }
+
+          # Startup → Reconciliation-Event
+          - conditions:
+              - condition: trigger
+                id: ha_started
+            sequence:
+              - event: fsm_XX_RAUM_lifecycle
+                event_data: { event: startup_reconcile }
+
+# ────────────────────────────────────────────────────────────────
+# SCHICHT 2 — FSM CORE (Single Writer Rule)
+# Empfängt Events, schreibt AUSSCHLIESSLICH:
+#   - input_select.fsm_XX_RAUM_motion_state
+#   - input_text.fsm_error_bus_XX_RAUM (Fehlerbus)
+# KEINE timer.*, light.*, scene.*, switch.* Aktionen (L4-Kernregel)
+# ────────────────────────────────────────────────────────────────
+
+  - alias: "XX_RAUM_L4_S2_FSMCore"
+    description: "L4 Schicht 2 — FSM Core: Single Writer (v0.9.2)"
+    mode: queued
+    max: 10
+
+    triggers:
+      # Abstrakte Input-Events von Schicht 1
+      - trigger: event
+        event_type: fsm_XX_RAUM_input
+        id: input_event
+
+      # Timer-Ablauf-Events von Schicht 3 (Schicht 3 managed Timer, signalisiert Ablauf)
+      - trigger: event
+        event_type: fsm_XX_RAUM_timer
+        id: timer_event
+
+      # Lifecycle-Events (Startup)
+      - trigger: event
+        event_type: fsm_XX_RAUM_lifecycle
+        id: lifecycle_event
+
+    actions:
+      - variables:
+          fsm: "{{ states('input_select.fsm_XX_RAUM_motion_state') }}"
+          ev: "{{ trigger.event.data.event }}"
+          bw: "{{ states('binary_sensor.<sensor_entity>') }}"
+          now_ts: "{{ now().strftime('%Y-%m-%dT%H:%M:%S') }}"
+
+      - choose:
+
+          # ── STARTUP RECONCILIATION (10-Fall-Matrix) ───────────
+          # Schicht 2 schreibt nur input_select — Schicht 3 reagiert auf State-Change
+
+          # Fall 1: Licht=on, FSM=OFF → MANUAL_ON
+          - conditions:
+              - condition: template
+                value_template: "{{ ev == 'startup_reconcile' and fsm == 'OFF' }}"
+              - condition: state
+                entity_id: light.<light_entity>
+                state: "on"
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+                data: { option: MANUAL_ON }
+
+          # Fall 2: Licht=on, FSM=ACTIVE → kein Eingriff (konsistent)
+          - conditions:
+              - condition: template
+                value_template: "{{ ev == 'startup_reconcile' and fsm == 'ACTIVE' }}"
+              - condition: state
+                entity_id: light.<light_entity>
+                state: "on"
+            sequence: []
+
+          # Fall 3: Licht=on, FSM=COOLDOWN → ACTIVE
+          - conditions:
+              - condition: template
+                value_template: "{{ ev == 'startup_reconcile' and fsm == 'COOLDOWN' }}"
+              - condition: state
+                entity_id: light.<light_entity>
+                state: "on"
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+                data: { option: ACTIVE }
+              # Signal an Schicht 3: Timer-Reset benötigt
+              - event: fsm_XX_RAUM_timer_control
+                event_data: { action: restart_grace }
+
+          # Fall 4: Licht=on, FSM=MANUAL_OFF → MANUAL_ON
+          - conditions:
+              - condition: template
+                value_template: "{{ ev == 'startup_reconcile' and fsm == 'MANUAL_OFF' }}"
+              - condition: state
+                entity_id: light.<light_entity>
+                state: "on"
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+                data: { option: MANUAL_ON }
+
+          # Fall 5: Licht=off, FSM=ACTIVE, Timer laufend → OFF
+          - conditions:
+              - condition: template
+                value_template: "{{ ev == 'startup_reconcile' and fsm == 'ACTIVE' }}"
+              - condition: state
+                entity_id: light.<light_entity>
+                state: "off"
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+                data: { option: "OFF" }
+              - event: fsm_XX_RAUM_timer_control
+                event_data: { action: cancel_all }
+
+          # Fall 6: Licht=off, FSM=ACTIVE, Timer idle → COOLDOWN (D-07)
+          - conditions:
+              - condition: template
+                value_template: "{{ ev == 'startup_reconcile' and fsm == 'ACTIVE' }}"
+              - condition: state
+                entity_id: light.<light_entity>
+                state: "off"
+              - condition: state
+                entity_id: timer.fsm_XX_RAUM_active_grace
+                state: idle
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+                data: { option: COOLDOWN }
+              - event: fsm_XX_RAUM_timer_control
+                event_data: { action: start_cooldown }
+
+          # Fall 7: Licht=off, FSM=COOLDOWN → OFF
+          - conditions:
+              - condition: template
+                value_template: "{{ ev == 'startup_reconcile' and fsm == 'COOLDOWN' }}"
+              - condition: state
+                entity_id: light.<light_entity>
+                state: "off"
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+                data: { option: "OFF" }
+              - event: fsm_XX_RAUM_timer_control
+                event_data: { action: cancel_all }
+
+          # Fall 8: Licht=off, FSM=MANUAL_ON → OFF
+          - conditions:
+              - condition: template
+                value_template: "{{ ev == 'startup_reconcile' and fsm == 'MANUAL_ON' }}"
+              - condition: state
+                entity_id: light.<light_entity>
+                state: "off"
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+                data: { option: "OFF" }
+
+          # Fall 9: Licht=off, FSM=OFF → kein Eingriff
+          - conditions:
+              - condition: template
+                value_template: "{{ ev == 'startup_reconcile' and fsm == 'OFF' }}"
+              - condition: state
+                entity_id: light.<light_entity>
+                state: "off"
+            sequence: []
+
+          # Fall 10: Licht=off, FSM=MANUAL_OFF → kein Eingriff
+          - conditions:
+              - condition: template
+                value_template: "{{ ev == 'startup_reconcile' and fsm == 'MANUAL_OFF' }}"
+              - condition: state
+                entity_id: light.<light_entity>
+                state: "off"
+            sequence: []
+
+          # ── LAUFZEIT-ÜBERGÄNGE ───────────────────────────────
+          # Schicht 2 schreibt NUR input_select — kein Hardware, kein Timer
+
+          # OFF + motion_on → ACTIVE
+          - conditions:
+              - condition: template
+                value_template: "{{ ev == 'motion_on' and fsm == 'OFF' }}"
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+                data: { option: ACTIVE }
+              # Schicht 3 reagiert auf State-Change → startet Timer, schaltet Licht
+
+          # ACTIVE + motion_on → Grace-Timer-Reset (Signal an Schicht 3)
+          - conditions:
+              - condition: template
+                value_template: "{{ ev == 'motion_on' and fsm == 'ACTIVE' }}"
+            sequence:
+              - event: fsm_XX_RAUM_timer_control
+                event_data: { action: reset_grace }
+              # State bleibt ACTIVE — kein select_option nötig
+
+          # ACTIVE + grace_expired → COOLDOWN
+          # AP-15: timer.cancel erzeugt phantom idle-Event — Sensor-Check verhindert false COOLDOWN
+          - conditions:
+              - condition: template
+                value_template: "{{ ev == 'grace_expired' and fsm == 'ACTIVE' and bw == 'off' }}"
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+                data: { option: COOLDOWN }
+
+          # COOLDOWN + motion_on → ACTIVE
+          - conditions:
+              - condition: template
+                value_template: "{{ ev == 'motion_on' and fsm == 'COOLDOWN' }}"
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+                data: { option: ACTIVE }
+
+          # COOLDOWN + cd_expired → OFF
+          - conditions:
+              - condition: template
+                value_template: "{{ ev == 'cd_expired' and fsm == 'COOLDOWN' }}"
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+                data: { option: "OFF" }
+
+          # Manual overrides
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ ev == 'manual_on' and fsm in ['OFF', 'COOLDOWN', 'MANUAL_OFF'] }}
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+                data: { option: MANUAL_ON }
+              - event: fsm_XX_RAUM_timer_control
+                event_data: { action: cancel_all }
+
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ ev == 'manual_off' and fsm in ['ACTIVE', 'COOLDOWN', 'MANUAL_ON'] }}
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+                data: { option: MANUAL_OFF }
+              - event: fsm_XX_RAUM_timer_control
+                event_data: { action: cancel_all }
+
+          # ── FEHLERBUS — DEGRADED (K-07, v0.9.2) ─────────────
+          # DEGRADED: Fehlerzustand — Schicht 2 schreibt Fehlerbus, Schicht 3 reagiert
+          - conditions:
+              - condition: template
+                value_template: "{{ ev == 'error_detected' }}"
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+                data: { option: DEGRADED }
+              - action: input_text.set_value
+                target: { entity_id: input_text.fsm_error_bus_XX_RAUM }
+                data:
+                  value: >-
+                    {{ now_ts }}|{{ trigger.event.data.get('error_code','E-UNKNOWN') }}|{{ trigger.event.data.get('detail','') }}
+              # Schicht 3 startet degraded_auto_recover Timer
+
+          # DEGRADED → OFF: Auto-Recovery oder manuelle Bestätigung
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ ev in ['degraded_recovered', 'degraded_timeout'] and fsm == 'DEGRADED' }}
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+                data: { option: "OFF" }
+              - action: input_text.set_value
+                target: { entity_id: input_text.fsm_error_bus_XX_RAUM }
+                data: { value: "" }   # Fehlerbus löschen
+
+# ────────────────────────────────────────────────────────────────
+# SCHICHT 3 — ACTION HANDLER
+# Reagiert auf FSM-State-Changes und Timer-Control-Events
+# Führt Hardware- und Timer-Aktionen aus
+# Schreibt KEINEN FSM-State (Single Writer Rule)
+# ────────────────────────────────────────────────────────────────
+
+  - alias: "XX_RAUM_L4_S3_ActionHandler"
+    description: "L4 Schicht 3 — Action Handler: Hardware + Timer (v0.9.2)"
+    mode: queued
+    max: 10
+
+    triggers:
+      # FSM-State-Change (Schicht 2 hat geschrieben)
+      - trigger: state
+        entity_id: input_select.fsm_XX_RAUM_motion_state
+        not_from: [unavailable, unknown]
+        id: state_changed
+
+      # Timer-Control-Events von Schicht 2
+      - trigger: event
+        event_type: fsm_XX_RAUM_timer_control
+        id: timer_ctrl
+
+      # Timer-Ablauf — Schicht 3 signalisiert Schicht 2
+      - trigger: state
+        entity_id: timer.fsm_XX_RAUM_active_grace
+        from: active     # PFLICHT (AP-TI)
+        to: idle
+        id: grace_done
+
+      - trigger: state
+        entity_id: timer.fsm_XX_RAUM_cooldown
+        from: active     # PFLICHT (AP-TI)
+        to: idle
+        id: cooldown_done
+
+      - trigger: state
+        entity_id: timer.fsm_XX_RAUM_degraded_auto_recover
+        from: active     # PFLICHT (AP-TI)
+        to: idle
+        id: degraded_timeout
+
+    actions:
+      - variables:
+          new_state: "{{ states('input_select.fsm_XX_RAUM_motion_state') }}"
+          active_grace_sec: >-
+            {{ (states('input_number.fsm_XX_RAUM_sensor_dead_time') | float(240)) + 60 }}
+          cooldown_sec: 120  # Anpassen
+          degraded_recover_sec: 300  # Auto-Recovery nach 5min
+
+      - choose:
+          # ── State-Change → Hardware-Aktionen ────────────────
+
+          # → ACTIVE: Licht mit Szene einschalten, Grace-Timer starten
+          - conditions:
+              - condition: trigger
+                id: state_changed
+              - condition: template
+                value_template: "{{ trigger.to_state.state == 'ACTIVE' }}"
+            sequence:
+              - action: input_boolean.turn_on
+                target: { entity_id: input_boolean.fsm_XX_RAUM_action_in_progress }
+              - action: timer.cancel
+                target:
+                  entity_id:
+                    - timer.fsm_XX_RAUM_active_grace
+                    - timer.fsm_XX_RAUM_cooldown
+              - action: timer.start
+                target: { entity_id: timer.fsm_XX_RAUM_active_grace }
+                data: { duration: "{{ active_grace_sec }}" }
+              - condition: not
+                conditions:
+                  - condition: state
+                    entity_id: light.<light_entity>
+                    state: "on"
+              - action: scene.turn_on
+                target: { entity_id: scene.<scene_active> }
+
+          # → COOLDOWN: Szene dimmen, Cooldown-Timer starten
+          - conditions:
+              - condition: trigger
+                id: state_changed
+              - condition: template
+                value_template: "{{ trigger.to_state.state == 'COOLDOWN' }}"
+            sequence:
+              - action: timer.cancel
+                target: { entity_id: timer.fsm_XX_RAUM_cooldown }
+              - action: timer.start
+                target: { entity_id: timer.fsm_XX_RAUM_cooldown }
+                data: { duration: "{{ cooldown_sec }}" }
+              - action: scene.turn_on
+                target: { entity_id: scene.<scene_cooldown> }
+
+          # → OFF: Licht aus (Idempotenz-Check)
+          - conditions:
+              - condition: trigger
+                id: state_changed
+              - condition: template
+                value_template: "{{ trigger.to_state.state == 'OFF' }}"
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id:
+                    - timer.fsm_XX_RAUM_active_grace
+                    - timer.fsm_XX_RAUM_cooldown
+              - condition: state
+                entity_id: light.<light_entity>
+                state: "on"
+              - action: light.turn_off
+                target: { entity_id: light.<light_entity> }
+
+          # → DEGRADED: Fehler-Licht, Auto-Recovery-Timer starten
+          - conditions:
+              - condition: trigger
+                id: state_changed
+              - condition: template
+                value_template: "{{ trigger.to_state.state == 'DEGRADED' }}"
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id:
+                    - timer.fsm_XX_RAUM_active_grace
+                    - timer.fsm_XX_RAUM_cooldown
+              - action: timer.start
+                target: { entity_id: timer.fsm_XX_RAUM_degraded_auto_recover }
+                data: { duration: "{{ degraded_recover_sec }}" }
+              # Optional: Licht blinken oder Notification senden
+
+          # ── Timer-Control-Events von Schicht 2 ──────────────
+
+          - conditions:
+              - condition: trigger
+                id: timer_ctrl
+              - condition: template
+                value_template: "{{ trigger.event.data.action == 'reset_grace' }}"
+            sequence:
+              - action: timer.cancel
+                target: { entity_id: timer.fsm_XX_RAUM_active_grace }
+              - action: timer.start
+                target: { entity_id: timer.fsm_XX_RAUM_active_grace }
+                data: { duration: "{{ active_grace_sec }}" }
+
+          - conditions:
+              - condition: trigger
+                id: timer_ctrl
+              - condition: template
+                value_template: "{{ trigger.event.data.action in ['cancel_all', 'restart_grace'] }}"
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id:
+                    - timer.fsm_XX_RAUM_active_grace
+                    - timer.fsm_XX_RAUM_cooldown
+              - condition: template
+                value_template: "{{ trigger.event.data.action == 'restart_grace' }}"
+              - action: timer.start
+                target: { entity_id: timer.fsm_XX_RAUM_active_grace }
+                data: { duration: "{{ active_grace_sec }}" }
+
+          - conditions:
+              - condition: trigger
+                id: timer_ctrl
+              - condition: template
+                value_template: "{{ trigger.event.data.action == 'start_cooldown' }}"
+            sequence:
+              - action: timer.cancel
+                target: { entity_id: timer.fsm_XX_RAUM_cooldown }
+              - action: timer.start
+                target: { entity_id: timer.fsm_XX_RAUM_cooldown }
+                data: { duration: "{{ cooldown_sec }}" }
+
+          # ── Timer-Ablauf → Signal an Schicht 2 ──────────────
+
+          - conditions:
+              - condition: trigger
+                id: grace_done
+            sequence:
+              - event: fsm_XX_RAUM_timer
+                event_data: { event: grace_expired }
+
+          - conditions:
+              - condition: trigger
+                id: cooldown_done
+            sequence:
+              - event: fsm_XX_RAUM_timer
+                event_data: { event: cd_expired }
+
+          - conditions:
+              - condition: trigger
+                id: degraded_timeout
+            sequence:
+              - event: fsm_XX_RAUM_timer
+                event_data: { event: degraded_timeout }
+
+          # ── Flag-Reset nach Hardware-Aktion ─────────────────
+          - conditions:
+              - condition: trigger
+                id: state_changed
+              - condition: state
+                entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+                state: "on"
+              - condition: template
+                value_template: >-
+                  {{ trigger.to_state.state in ['OFF', 'COOLDOWN', 'MANUAL_ON', 'MANUAL_OFF'] }}
+            sequence:
+              - delay: "00:00:01"  # 1s: Licht-State-Change muss propagiert sein
+              - action: input_boolean.turn_off
+                target: { entity_id: input_boolean.fsm_XX_RAUM_action_in_progress }
+
+# ── L4-Architektur-Dokumentation ─────────────────────────────────────
+# Event-Bus Übersicht:
+#   fsm_XX_RAUM_input          S1→S2: motion_on, motion_off, manual_on, manual_off
+#   fsm_XX_RAUM_lifecycle      S1→S2: startup_reconcile
+#   fsm_XX_RAUM_timer          S3→S2: grace_expired, cd_expired, degraded_timeout
+#   fsm_XX_RAUM_timer_control  S2→S3: reset_grace, restart_grace, cancel_all, start_cooldown
+#
+# Fehlerbus (K-07):
+#   input_text.fsm_error_bus_XX_RAUM  Format: "TIMESTAMP|CODE|DETAIL"
+#   DEGRADED → OFF via degraded_timeout Event oder manuell
+#
+# Single Writer Rule:
+#   EINZIGE Schreiber auf input_select: Schicht 2 (XX_RAUM_L4_S2_FSMCore)
+#   Fehlerbus: Schicht 2 schreibt, Schicht 3 liest nur
+#   Timer: Schicht 3 verwaltet, signalisiert Ablauf per Event an Schicht 2

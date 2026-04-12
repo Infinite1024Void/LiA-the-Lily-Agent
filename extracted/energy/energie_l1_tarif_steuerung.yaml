@@ -1,0 +1,301 @@
+# DEPLOY: Strompreis-Sensor — verschiedene Quellen möglich:
+#   HACS EPEX Spot: sensor.epex_spot_price
+#   HACS Tibber: sensor.tibber_prices
+#   HACS Nordpool: sensor.nordpool
+#   Ohne HACS: sensor.electricity_price (manuell oder REST)
+#
+# INFO: LIA Muster — Strompreis-basierte Geraetesteuerung FSM
+# INFO: Domain: energie
+# INFO: Level: L1 (input_select State Machine)
+# INFO: Pattern: Strompreis-Sensor → 4 Preiszonen → Geraete starten/stoppen
+# INFO: Prerequisite: Tibber/Nordpool/aWATTar Sensor, schaltbare Geraete (switch/climate)
+# INFO: Community-Equivalent: Smart Charging / Tibber Price Control
+#
+# States: EXPENSIVE → NORMAL → CHEAP → VERY_CHEAP
+#
+# Idea: Start devices with flexible consumption (washing machine, dishwasher,
+# hot water, EV charging, heat pump boost) during cheap hours.
+# Idee: Geraete mit flexiblem Verbrauch (Waschmaschine, Spuelmaschine,
+# Warmwasser, E-Auto Laden, Waermepumpe-Boost) in guenstigen Stunden starten.
+#
+# Price zones (ct/kWh, DEPLOY: adjust to your tariff):
+# VERY_CHEAP: < 15 ct  → all flex devices ON
+# CHEAP:      15-25 ct → priority devices ON
+# NORMAL:     25-35 ct → mandatory devices only
+# EXPENSIVE:  > 35 ct  → everything deferrable OFF
+# Preiszonen (ct/kWh, DEPLOY: an eigenen Tarif anpassen):
+# VERY_CHEAP: < 15 ct  → alle flex-Geraete AN
+# CHEAP:      15-25 ct → Prio-Geraete AN
+# NORMAL:     25-35 ct → nur Pflicht-Geraete
+# EXPENSIVE:  > 35 ct  → alles was verschiebbar ist AUS
+#
+# DEPLOY: Preisschwellen und Geraete an eigene Situation anpassen
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_select:
+  lia_energie_tarif_state:
+    name: "Stromtarif Status"
+    options:
+      - expensive
+      - normal
+      - cheap
+      - very_cheap
+
+input_number:
+  lia_energie_preis_very_cheap:
+    name: "Preisschwelle Sehr Guenstig"
+    min: 0
+    max: 50
+    step: 1
+    # Kein initial: — AP-10. DEPLOY: via HA UI setzen (Default: 15)
+    unit_of_measurement: "ct/kWh"
+
+  lia_energie_preis_cheap:
+    name: "Preisschwelle Guenstig"
+    min: 0
+    max: 50
+    step: 1
+    # Kein initial: — AP-10. DEPLOY: via HA UI setzen (Default: 25)
+    unit_of_measurement: "ct/kWh"
+
+  lia_energie_preis_expensive:
+    name: "Preisschwelle Teuer"
+    min: 0
+    max: 80
+    step: 1
+    # Kein initial: — AP-10. DEPLOY: via HA UI setzen (Default: 35)
+    unit_of_measurement: "ct/kWh"
+
+input_boolean:
+  lia_energie_tarif_steuerung_aktiv:
+    name: "Tarifsteuerung aktiv"
+    icon: mdi:cash-clock
+    # INFO: Globaler An/Aus-Schalter fuer die Tarifsteuerung
+
+timer:
+  lia_tarif_startup:
+    duration: "00:00:30"  # DEPLOY: startup delay for entity init
+    restore: false
+  lia_energie_tarif_debounce:
+    name: "Tarif Debounce"
+    duration: "00:05:00"  # INFO: Verhindert Flapping bei Preisaenderungen
+    restore: true
+
+# ── Automation: Tarif-FSM ───────────────────────────────────────────
+automation:
+  - id: lia_energie_tarif_fsm
+    alias: "Energie — Tarifzonen FSM"
+    description: "Strompreis-Sensor → 4 Preiszonen → State Machine"
+    mode: queued
+    max: 5
+    triggers:
+      # Electricity price changes
+      # Strompreis aendert sich
+      - trigger: state
+        entity_id: sensor.strompreis  # DEPLOY: Tibber/Nordpool/aWATTar Sensor
+        not_from: [unavailable, unknown]
+        id: price_change
+      # Debounce expired
+      # Debounce abgelaufen
+      - trigger: state
+        entity_id: timer.lia_energie_tarif_debounce
+        from: active
+        to: idle
+        not_from: [unavailable, unknown]
+        id: debounce_done
+      # Periodic reconciliation — catches sensor recovery after unavailable
+      # Periodische Reconciliation — fangt Sensor-Recovery nach unavailable
+      - trigger: time_pattern
+        minutes: "/5"
+        id: periodic_reconcile
+      # HA-Restart
+      - trigger: homeassistant
+        event: start
+        id: ha_restart
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_energie_tarif_steuerung_aktiv
+        state: "on"
+    actions:
+      - variables:
+          state: "{{ states('input_select.lia_energie_tarif_state') }}"
+          # DEPLOY: Sensor-Unit pruefen. Manche liefern EUR/kWh, manche ct/kWh
+          # Tibber: EUR/kWh → * 100 fuer ct. Nordpool: meist ct/kWh direkt.
+          price_raw: "{{ states('sensor.strompreis') | float(30) }}"
+          # DEPLOY: Umrechnung anpassen falls EUR/kWh statt ct/kWh
+          price: "{{ price_raw * 100 if price_raw < 1 else price_raw }}"
+          threshold_very_cheap: "{{ states('input_number.lia_energie_preis_very_cheap') | float(15) }}"
+          threshold_cheap: "{{ states('input_number.lia_energie_preis_cheap') | float(25) }}"
+          threshold_expensive: "{{ states('input_number.lia_energie_preis_expensive') | float(35) }}"
+          new_zone: >-
+            {% if price < threshold_very_cheap %}very_cheap
+            {% elif price < threshold_cheap %}cheap
+            {% elif price < threshold_expensive %}normal
+            {% else %}expensive{% endif %}
+      - choose:
+          # ── HA-Restart → Reconciliation ────────────────────
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_tarif_startup
+              - wait_for_trigger:
+                  - trigger: state
+                    entity_id: timer.lia_tarif_startup
+                    from: active
+                    to: idle
+                timeout: "00:01:00"
+                continue_on_timeout: true
+              - variables:
+                  price_now: >-
+                    {% set p = states('sensor.strompreis') | float(30) %}
+                    {{ p * 100 if p < 1 else p }}
+                  zone_now: >-
+                    {% if price_now < threshold_very_cheap %}very_cheap
+                    {% elif price_now < threshold_cheap %}cheap
+                    {% elif price_now < threshold_expensive %}normal
+                    {% else %}expensive{% endif %}
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_energie_tarif_state
+                data:
+                  option: "{{ zone_now }}"
+
+          # ── Periodic reconciliation → check zone ──────────
+          # ── Periodische Reconciliation → Zone pruefen ────
+          - conditions:
+              - condition: trigger
+                id: periodic_reconcile
+              - condition: template
+                value_template: "{{ new_zone != state }}"
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_energie_tarif_debounce
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_energie_tarif_debounce
+
+          # ── Price changes → start debounce ──────────────
+          # ── Preis aendert sich → Debounce starten ─────────
+          - conditions:
+              - condition: trigger
+                id: price_change
+              - condition: template
+                value_template: "{{ new_zone != state }}"
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_energie_tarif_debounce
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_energie_tarif_debounce
+
+          # ── Debounce expired → change zone ──────────────
+          # ── Debounce abgelaufen → Zone wechseln ───────────
+          - conditions:
+              - condition: trigger
+                id: debounce_done
+            sequence:
+              - variables:
+                  price_now: >-
+                    {% set p = states('sensor.strompreis') | float(30) %}
+                    {{ p * 100 if p < 1 else p }}
+                  zone_now: >-
+                    {% if price_now < threshold_very_cheap %}very_cheap
+                    {% elif price_now < threshold_cheap %}cheap
+                    {% elif price_now < threshold_expensive %}normal
+                    {% else %}expensive{% endif %}
+              - condition: template
+                value_template: "{{ zone_now != state }}"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_energie_tarif_state
+                data:
+                  option: "{{ zone_now }}"
+
+  # ── Device control on zone change ─────────────────────────────────
+  # ── Geraete-Steuerung bei Zonenwechsel ────────────────────────────
+  - id: lia_energie_tarif_geraete
+    alias: "Energie — Tarif-Geraete Steuerung"
+    description: "Schaltet Geraete basierend auf Preiszone"
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: state
+        entity_id: input_select.lia_energie_tarif_state
+        not_from: [unavailable, unknown]
+        id: zone_change
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_energie_tarif_steuerung_aktiv
+        state: "on"
+    actions:
+      - variables:
+          zone: "{{ states('input_select.lia_energie_tarif_state') }}"
+      - choose:
+          # ── VERY_CHEAP → turn on all flexible devices
+          # ── VERY_CHEAP → Alles was flexibel ist einschalten
+          - conditions:
+              - condition: template
+                value_template: "{{ zone == 'very_cheap' }}"
+            sequence:
+              # DEPLOY: Geraete-Liste anpassen
+              - action: switch.turn_on
+                target:
+                  entity_id:
+                    - switch.warmwasser_booster  # DEPLOY: Warmwasser
+                    # - switch.wallbox_laden     # DEPLOY: E-Auto (optional)
+                    # - switch.waermepumpe_boost # DEPLOY: WP Boost (optional)
+              - action: persistent_notification.create
+                data:
+                  title: "Strompreis: Sehr Guenstig"
+                  message: "{{ now().strftime('%H:%M') }} — Flex-Geraete eingeschaltet"
+
+          # ── CHEAP → turn on priority devices
+          # ── CHEAP → Prio-Geraete einschalten
+          - conditions:
+              - condition: template
+                value_template: "{{ zone == 'cheap' }}"
+            sequence:
+              - action: switch.turn_on
+                target:
+                  entity_id:
+                    - switch.warmwasser_booster  # DEPLOY
+              - action: persistent_notification.create
+                data:
+                  title: "Strompreis: Guenstig"
+                  message: "{{ now().strftime('%H:%M') }} — Prio-Geraete eingeschaltet"
+
+          # ── NORMAL → mandatory only
+          # ── NORMAL → Nur Pflicht
+          - conditions:
+              - condition: template
+                value_template: "{{ zone == 'normal' }}"
+            sequence:
+              - action: switch.turn_off
+                target:
+                  entity_id:
+                    - switch.warmwasser_booster  # DEPLOY
+              - action: persistent_notification.create
+                data:
+                  title: "Strompreis: Normal"
+                  message: "{{ now().strftime('%H:%M') }} — Flex-Geraete aus"
+
+          # ── EXPENSIVE → turn off all flexible devices
+          # ── EXPENSIVE → Alles flexible aus
+          - conditions:
+              - condition: template
+                value_template: "{{ zone == 'expensive' }}"
+            sequence:
+              - action: switch.turn_off
+                target:
+                  entity_id:
+                    - switch.warmwasser_booster  # DEPLOY
+                    # - switch.wallbox_laden     # DEPLOY
+              - action: persistent_notification.create
+                data:
+                  title: "Strompreis: Teuer"
+                  message: "{{ now().strftime('%H:%M') }} — Alle Flex-Geraete aus"

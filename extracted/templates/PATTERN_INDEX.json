@@ -1,0 +1,941 @@
+{
+  "_version": "1.6",
+  "_description": "Deterministischer Pattern-Index. Entity-Pattern → Muster. Kein Fuzzy-Matching.",
+  "_usage": "lia context matcht Entities aus lia scan gegen diesen Index und empfiehlt Mustere.",
+  "matches": [
+    {
+      "requires": [
+        "binary_sensor.motion",
+        "light",
+        "sensor.illuminance"
+      ],
+      "pattern": "lighting/licht_l2_motion_light_fsm.yaml",
+      "level": "L2",
+      "provides": "Bewegungslicht FSM mit Lux + Manual Override",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "binary_sensor.motion",
+        "light",
+        "sensor.illuminance"
+      ],
+      "pattern": "lighting/licht_l0_motion_light_lux.yaml",
+      "level": "L0",
+      "provides": "Bewegungslicht mit Lux-Gate + Tag/Nacht",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "binary_sensor.motion",
+        "light"
+      ],
+      "pattern": "lighting/licht_l0_motion_light.yaml",
+      "level": "L0",
+      "provides": "Einfachstes Bewegungslicht",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "binary_sensor.door",
+        "light"
+      ],
+      "pattern": "lighting/licht_l0_closet_door.yaml",
+      "level": "L0",
+      "provides": "Schrank-/Abstellraum-Licht",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "light"
+      ],
+      "pattern": "lighting/licht_l0_sunset_light.yaml",
+      "level": "L0",
+      "provides": "Dämmerungslicht (Sonnenstand)",
+      "priority": 3
+    },
+    {
+      "requires": [
+        "light"
+      ],
+      "pattern": "lighting/licht_l0_adaptive_brightness.yaml",
+      "level": "L0",
+      "provides": "Adaptive Helligkeit nach Tageszeit",
+      "priority": 4
+    },
+    {
+      "requires": [
+        "light",
+        "scene"
+      ],
+      "pattern": "lighting/licht_l1_scene_time_fsm.yaml",
+      "level": "L1",
+      "provides": "Tageszonen-Lichtsteuerung mit Szenen",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "climate",
+        "schedule",
+        "person",
+        "binary_sensor.window"
+      ],
+      "pattern": "heating/heizung_l1_radiator_fsm.yaml",
+      "level": "L1",
+      "provides": "7-State Heizung FSM (Comfort/Eco/Boost/Frost/Away/Window)",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "climate",
+        "schedule",
+        "person"
+      ],
+      "pattern": "heating/heizung_l0_schedule_presence.yaml",
+      "level": "L0",
+      "provides": "Heizung nach Zeitplan + Anwesenheit",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "climate",
+        "binary_sensor.window"
+      ],
+      "pattern": "heating/heizung_l0_window_climate_off.yaml",
+      "level": "L0",
+      "provides": "Fenster offen → Heizung aus → Restore",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "climate",
+        "sensor.temperature"
+      ],
+      "pattern": "heating/heizung_l0_window_detect_temp.yaml",
+      "level": "L0",
+      "provides": "Fenstererkennung OHNE Sensor (Temperaturabfall)",
+      "priority": 3
+    },
+    {
+      "requires": [
+        "cover",
+        "sun"
+      ],
+      "pattern": "cover/cover_l1_shading_fsm.yaml",
+      "level": "L1",
+      "provides": "Beschattung FSM nach Sonnenstand (7 States)",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "cover"
+      ],
+      "pattern": "cover/cover_l0_schedule_sun.yaml",
+      "level": "L0",
+      "provides": "Rollladen Zeitplan + Sonne",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "cover",
+        "sensor.wind"
+      ],
+      "pattern": "cover/cover_l0_rain_wind_protect.yaml",
+      "level": "L0",
+      "provides": "Markisen-Wetterschutz (PFLICHT bei Markise!)",
+      "priority": 0
+    },
+    {
+      "requires": [
+        "sensor.humidity",
+        "switch"
+      ],
+      "pattern": "ventilation/lueftung_l0_bathroom_humidity_fan.yaml",
+      "level": "L0",
+      "provides": "Bad-Lüfter nach Feuchtigkeitsspitze (Derivative)",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "sensor.temperature",
+        "sensor.humidity",
+        "sensor.temperature_outdoor",
+        "sensor.humidity_outdoor",
+        "switch"
+      ],
+      "pattern": "ventilation/lueftung_l0_basement_dewpoint.yaml",
+      "level": "L0",
+      "provides": "Taupunkt-Kellerlüftung (physikalisch korrekt)",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "sensor.power",
+        "switch"
+      ],
+      "pattern": "appliance/geraete_l1_appliance_fsm.yaml",
+      "level": "L1",
+      "provides": "6-State Geräte-FSM (Waschmaschine/Trockner)",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "sensor.power"
+      ],
+      "pattern": "appliance/geraete_l0_appliance_finish.yaml",
+      "level": "L0",
+      "provides": "Einfache Geräte-fertig-Meldung (Power-Threshold)",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "sensor.power"
+      ],
+      "pattern": "appliance/geraete_l0_standby_detect.yaml",
+      "level": "L0",
+      "provides": "Standby-Erkennung",
+      "priority": 3
+    },
+    {
+      "requires": [
+        "binary_sensor.moisture"
+      ],
+      "pattern": "security/sicherheit_l0_water_leak.yaml",
+      "level": "L0",
+      "provides": "Wasserleck Critical Alarm",
+      "priority": 0
+    },
+    {
+      "requires": [
+        "binary_sensor.moisture",
+        "switch"
+      ],
+      "pattern": "security/sicherheit_l0_flood_auto_shutoff.yaml",
+      "level": "L0",
+      "provides": "Wasserleck + automatisches Ventil-Schließen",
+      "priority": 0
+    },
+    {
+      "requires": [
+        "binary_sensor.smoke"
+      ],
+      "pattern": "security/sicherheit_l0_smoke_fire.yaml",
+      "level": "L0",
+      "provides": "Rauchmelder Critical Alarm",
+      "priority": 0
+    },
+    {
+      "requires": [
+        "binary_sensor",
+        "person"
+      ],
+      "pattern": "security/sicherheit_l1_alarm_fsm.yaml",
+      "level": "L1",
+      "provides": "Alarm State Machine (6 States)",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "person"
+      ],
+      "pattern": "presence/anwesenheit_l0_home_away.yaml",
+      "level": "L0",
+      "provides": "Haus leer/besetzt Erkennung",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "person"
+      ],
+      "pattern": "presence/anwesenheit_l1_house_mode_fsm.yaml",
+      "level": "L1",
+      "provides": "Haus-Modus FSM (Home/Away/Sleep/Vacation/Guest)",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "binary_sensor.motion",
+        "binary_sensor.door"
+      ],
+      "pattern": "presence/anwesenheit_l0_room_occupancy.yaml",
+      "level": "L0",
+      "provides": "Raum-Belegung (Wasp-in-a-Box)",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "sensor.power_grid"
+      ],
+      "pattern": "energy/energie_l0_pv_excess.yaml",
+      "level": "L0",
+      "provides": "PV-Überschuss → Geräte steuern",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "sensor.energy"
+      ],
+      "pattern": "energy/energie_l0_power_anomaly.yaml",
+      "level": "L0",
+      "provides": "Verbrauchs-Anomalie-Erkennung",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "sensor.electricity_price"
+      ],
+      "pattern": "energy/energie_l1_tarif_steuerung.yaml",
+      "level": "L1",
+      "provides": "Strompreis-basierte Gerätesteuerung",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "climate"
+      ],
+      "pattern": "climate/klima_l1_ir_climate_tracker.yaml",
+      "level": "L1",
+      "provides": "IR-Klima State Tracker (Split-Klimaanlage)",
+      "priority": 3
+    },
+    {
+      "requires": [
+        "calendar"
+      ],
+      "pattern": "calendar/kalender_l0_muellabfuhr.yaml",
+      "level": "L0",
+      "provides": "Müllabfuhr-Erinnerung",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "update"
+      ],
+      "pattern": "system/system_l0_update_notify.yaml",
+      "level": "L0",
+      "provides": "Update-Benachrichtigung",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "light"
+      ],
+      "pattern": "presence/anwesenheit_l0_circadian_light.yaml",
+      "level": "L0",
+      "provides": "Adaptive/Circadian Beleuchtung",
+      "priority": 4
+    },
+    {
+      "requires": [
+        "person",
+        "input_select"
+      ],
+      "pattern": "presence/anwesenheit_l0_welcome_goodbye.yaml",
+      "level": "L0",
+      "provides": "Willkommen/Tschüss bei Ankunft/Abfahrt",
+      "priority": 3
+    },
+    {
+      "requires": [
+        "binary_sensor.motion",
+        "binary_sensor.door",
+        "media_player"
+      ],
+      "pattern": "presence/anwesenheit_l1_bayesian_occupancy.yaml",
+      "level": "L1",
+      "provides": "Multi-Sensor Raumbelegung (Bayesian)",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "binary_sensor.door"
+      ],
+      "pattern": "battery/batterie_l0_contact_left_open.yaml",
+      "level": "L0",
+      "provides": "Tür/Fenster zu lange offen Warnung",
+      "priority": 1
+    },
+    {
+      "requires": [],
+      "pattern": "battery/batterie_l0_low_battery_scan.yaml",
+      "level": "L0",
+      "provides": "Auto-Discovery Batterie-Check",
+      "priority": 0
+    },
+    {
+      "requires": [],
+      "pattern": "battery/batterie_l0_offline_detect.yaml",
+      "level": "L0",
+      "provides": "Geräte-Offline-Erkennung",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "cover",
+        "sensor.temperature"
+      ],
+      "pattern": "cover/cover_l0_frost_protect.yaml",
+      "level": "L0",
+      "provides": "Rollladen-Frostschutz",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "cover",
+        "person"
+      ],
+      "pattern": "cover/cover_l0_garage_gate.yaml",
+      "level": "L0",
+      "provides": "Garagentor Auto-Open/Close",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "cover",
+        "sun",
+        "sensor.temperature",
+        "binary_sensor.window"
+      ],
+      "pattern": "cover/cover_l2_multi_condition_fsm.yaml",
+      "level": "L2",
+      "provides": "Cover FSM L2 (Temp+Fenster+Manual Override)",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "sensor.battery_soc",
+        "sensor.power_grid"
+      ],
+      "pattern": "energy/energie_l1_battery_dispatch_fsm.yaml",
+      "level": "L1",
+      "provides": "Batterie Lade/Entlade FSM",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "sensor"
+      ],
+      "pattern": "appliance/geraete_l0_3d_printer_monitor.yaml",
+      "level": "L0",
+      "provides": "3D-Drucker Überwachung",
+      "priority": 3
+    },
+    {
+      "requires": [
+        "sensor.power_grid",
+        "sensor.power"
+      ],
+      "pattern": "appliance/geraete_l0_smart_start_pv.yaml",
+      "level": "L0",
+      "provides": "Smart-Start bei PV-Überschuss",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "input_datetime"
+      ],
+      "pattern": "health/gesundheit_l0_medication_reminder.yaml",
+      "level": "L0",
+      "provides": "Medikamenten-Erinnerung mit Bestätigung",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "climate",
+        "switch"
+      ],
+      "pattern": "heating/heizung_l0_boiler_demand.yaml",
+      "level": "L0",
+      "provides": "Bedarfsgesteuerte Brenner-Freigabe",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "climate",
+        "sensor.energy"
+      ],
+      "pattern": "heating/heizung_l0_fbh_experiment.yaml",
+      "level": "L0",
+      "provides": "FBH A/B-Test (Absenkung vs. Konstant)",
+      "priority": 3
+    },
+    {
+      "requires": [
+        "climate",
+        "binary_sensor.window",
+        "sensor.temperature"
+      ],
+      "pattern": "heating/heizung_l0_window_frost_protect.yaml",
+      "level": "L0",
+      "provides": "Frostschutz bei Fenster+Kälte",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "climate",
+        "schedule",
+        "person"
+      ],
+      "pattern": "heating/heizung_l2_multizone_fsm.yaml",
+      "level": "L2",
+      "provides": "Multi-Zone Heizung FSM",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "sensor.temperature",
+        "sensor.humidity"
+      ],
+      "pattern": "helper/helper_template_absolute_humidity.yaml",
+      "level": "L0",
+      "provides": "Absolute Feuchte (Magnus-Formel)",
+      "priority": 4
+    },
+    {
+      "requires": [
+        "sensor.temperature",
+        "sensor.humidity"
+      ],
+      "pattern": "helper/helper_template_dewpoint.yaml",
+      "level": "L0",
+      "provides": "Taupunkt-Berechnung",
+      "priority": 4
+    },
+    {
+      "requires": [
+        "sensor.temperature"
+      ],
+      "pattern": "helper/helper_heating_degree_days.yaml",
+      "level": "L0",
+      "provides": "Heizgradtage (HDD) Sensor",
+      "priority": 4
+    },
+    {
+      "requires": [
+        "sensor.temperature",
+        "climate"
+      ],
+      "pattern": "helper/helper_thermal_inertia.yaml",
+      "level": "L0",
+      "provides": "Thermische Trägheit messen",
+      "priority": 4
+    },
+    {
+      "requires": [
+        "sensor.energy",
+        "sensor.temperature"
+      ],
+      "pattern": "helper/helper_wp_efficiency.yaml",
+      "level": "L0",
+      "provides": "Wärmepumpen-Effizienz (kWh/HDD)",
+      "priority": 4
+    },
+    {
+      "requires": [
+        "sensor"
+      ],
+      "pattern": "helper/helper_derivative_sensor.yaml",
+      "level": "L0",
+      "provides": "Änderungsrate (Derivative)",
+      "priority": 4
+    },
+    {
+      "requires": [
+        "sensor"
+      ],
+      "pattern": "helper/helper_hysteresis_binary.yaml",
+      "level": "L0",
+      "provides": "Hysterese Binary Sensor",
+      "priority": 4
+    },
+    {
+      "requires": [
+        "sensor"
+      ],
+      "pattern": "helper/helper_template_comfort_zone.yaml",
+      "level": "L0",
+      "provides": "Taupunkt-Komfortzone",
+      "priority": 4
+    },
+    {
+      "requires": [
+        "input_select"
+      ],
+      "pattern": "helper/helper_fsm_debug_sensor.yaml",
+      "level": "L0",
+      "provides": "FSM Debug-Sensor",
+      "priority": 4
+    },
+    {
+      "requires": [
+        "calendar",
+        "notify"
+      ],
+      "pattern": "calendar/kalender_l0_calendar_notify.yaml",
+      "level": "L0",
+      "provides": "Kalender-Benachrichtigung",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "sensor.temperature",
+        "sensor.humidity"
+      ],
+      "pattern": "climate/klima_l1_comfort_fsm.yaml",
+      "level": "L1",
+      "provides": "Raumklima-Komfort FSM",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "light",
+        "input_boolean"
+      ],
+      "pattern": "lighting/licht_l0_vacation_replay.yaml",
+      "level": "L0",
+      "provides": "Urlaubssimulation (History-Replay)",
+      "priority": 3
+    },
+    {
+      "requires": [
+        "light",
+        "input_datetime"
+      ],
+      "pattern": "lighting/licht_l0_wakeup_sunrise.yaml",
+      "level": "L0",
+      "provides": "Wecklicht mit Sunrise-Effekt",
+      "priority": 3
+    },
+    {
+      "requires": [
+        "light"
+      ],
+      "pattern": "logic/logik_l0_entity_sync.yaml",
+      "level": "L0",
+      "provides": "Entity-Synchronisation",
+      "priority": 4
+    },
+    {
+      "requires": [
+        "scene",
+        "input_boolean"
+      ],
+      "pattern": "logic/logik_l0_scene_toggle.yaml",
+      "level": "L0",
+      "provides": "Scene Toggle AN/AUS",
+      "priority": 4
+    },
+    {
+      "requires": [
+        "input_select"
+      ],
+      "pattern": "logic/logik_l1_house_mode_reactor.yaml",
+      "level": "L1",
+      "provides": "House-Mode → Domain-FSMs Kopplung",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "sensor.humidity",
+        "switch"
+      ],
+      "pattern": "ventilation/lueftung_l0_humidity_diff_fan.yaml",
+      "level": "L0",
+      "provides": "Lüfter nach Feuchte-Differenz",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "binary_sensor",
+        "camera",
+        "media_player"
+      ],
+      "pattern": "media/medien_l0_tts_doorbell.yaml",
+      "level": "L0",
+      "provides": "Türklingel mit TTS + Kamera",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "notify"
+      ],
+      "pattern": "notification/notification_l0_actionable.yaml",
+      "level": "L0",
+      "provides": "Actionable Push-Notification",
+      "priority": 4
+    },
+    {
+      "requires": [
+        "camera",
+        "binary_sensor.motion"
+      ],
+      "pattern": "notification/notification_l0_camera_snapshot.yaml",
+      "level": "L0",
+      "provides": "Kamera-Snapshot bei Bewegung",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "person",
+        "zone"
+      ],
+      "pattern": "notification/notification_l0_zone_enter_leave.yaml",
+      "level": "L0",
+      "provides": "Zone Enter/Leave Notification",
+      "priority": 1
+    },
+    {
+      "requires": [],
+      "pattern": "remote/remote_l0_button_universal.yaml",
+      "level": "L0",
+      "provides": "Universeller Taster/Remote Controller",
+      "priority": 1
+    },
+    {
+      "requires": [],
+      "pattern": "system/system_l0_backup_rotation.yaml",
+      "level": "L0",
+      "provides": "Tägliches Backup mit Rotation",
+      "priority": 1
+    },
+    {
+      "requires": [],
+      "pattern": "system/system_l0_ha_health_monitor.yaml",
+      "level": "L0",
+      "provides": "HA System-Gesundheits-Monitor",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "media_player",
+        "light"
+      ],
+      "pattern": "lighting/licht_l0_media_dim.yaml",
+      "level": "L0",
+      "provides": "Medien→Licht (TV dimmt Licht)",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "lock"
+      ],
+      "pattern": "security/sicherheit_l0_lock_night.yaml",
+      "level": "L0",
+      "provides": "Schloss-Nachtverriegelung",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "sensor.temperature"
+      ],
+      "pattern": "appliance/geraete_l0_fridge_freezer_alert.yaml",
+      "level": "L0",
+      "provides": "Kühlschrank/Gefrierschrank-Wächter",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "sensor.battery_soc",
+        "switch"
+      ],
+      "pattern": "energy/energie_l0_ev_charge_control.yaml",
+      "level": "L0",
+      "provides": "EV-Lademanagement (Solar/Boost/Smart)",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "sensor.moisture",
+        "switch"
+      ],
+      "pattern": "ventilation/lueftung_l0_garden_irrigation.yaml",
+      "level": "L0",
+      "provides": "Garten-Bewässerung (Bodenfeuchte)",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "climate",
+        "schedule",
+        "sensor.temperature"
+      ],
+      "pattern": "heating/heizung_l1_fbh_predictive.yaml",
+      "level": "L1",
+      "provides": "FBH Vorlaufzeit-FSM (Self-Learning)",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "climate",
+        "sensor.temperature",
+        "sensor.humidity"
+      ],
+      "pattern": "heating/heizung_l0_fbh_cooling.yaml",
+      "level": "L0",
+      "provides": "FBH-Kühlung mit Taupunktschutz",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "sensor",
+        "binary_sensor"
+      ],
+      "pattern": "system/system_l0_sensor_watchdog.yaml",
+      "level": "L0",
+      "provides": "Sensor-Watchdog: Offline-Erkennung + System Health Monitor",
+      "priority": 0
+    },
+    {
+      "requires": [
+        "sensor"
+      ],
+      "pattern": "system/system_l0_zigbee_mesh_monitor.yaml",
+      "level": "L0",
+      "provides": "Zigbee-Mesh Health Monitor + D-13 Recovery Validation",
+      "priority": 1
+    },
+    {
+      "requires": [],
+      "pattern": "system/system_l0_internet_monitor.yaml",
+      "level": "L0",
+      "provides": "Internet-/Cloud-Ausfall Monitor + Degraded-Mode Hinweise",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "sensor.battery"
+      ],
+      "pattern": "system/system_l0_battery_death_detector.yaml",
+      "level": "L0",
+      "provides": "Battery Death Detector: Low/Critical/Probable-Death Warnung",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "update"
+      ],
+      "pattern": "system/system_l0_ha_update_breakage.yaml",
+      "level": "L0",
+      "provides": "HA-Update Breakage Detector: Pre/Post-Update Health Check",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "sensor.temperature"
+      ],
+      "pattern": "helper/helper_sensor_redundancy.yaml",
+      "level": "L0",
+      "provides": "Multi-Sensor Redundanz (Median + Fallback-Kette)",
+      "priority": 3
+    },
+    {
+      "requires": [
+        "climate",
+        "light"
+      ],
+      "pattern": "helper/helper_external_override.yaml",
+      "level": "L0",
+      "provides": "External Override Handler (App/Voice/Physical → Timer → Schedule)",
+      "priority": 3
+    },
+    {
+      "requires": [
+        "sensor"
+      ],
+      "pattern": "helper/helper_button_bridge.yaml",
+      "level": "L0",
+      "provides": "Button/Remote Bridge: ZHA/Z2M/HmIP/deCONZ → einheitliche Aktionen",
+      "priority": 3
+    },
+    {
+      "requires": [
+        "binary_sensor"
+      ],
+      "pattern": "helper/helper_cross_domain_priority.yaml",
+      "level": "L0",
+      "provides": "Cross-Domain Priority Matrix (Safety > Security > Comfort > Energy)",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "light"
+      ],
+      "pattern": "lighting/licht_l0_adaptive_color_temp.yaml",
+      "level": "L0",
+      "provides": "Adaptive Farbtemperatur + Helligkeit (ersetzt HACS adaptive_lighting)",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "person",
+        "light"
+      ],
+      "pattern": "presence/anwesenheit_l0_all_off_departure.yaml",
+      "level": "L0",
+      "provides": "Alles Aus bei Abwesenheit (Lichter, Medien, Heizung ECO)",
+      "priority": 1
+    },
+    {
+      "requires": [],
+      "pattern": "notification/notification_l0_throttle.yaml",
+      "level": "L0",
+      "provides": "Notification Throttle (Anti-Spam mit Cooldown)",
+      "priority": 3
+    },
+    {
+      "requires": [
+        "cover.garage_door"
+      ],
+      "pattern": "security/sicherheit_l0_garage_door_safety.yaml",
+      "level": "L0",
+      "provides": "Garagentor-Sicherheit (Offen-Warnung + Optional Auto-Close)",
+      "priority": 1
+    },
+    {
+      "requires": [
+        "sensor.temperature"
+      ],
+      "pattern": "system/system_l0_stale_sensor_detect.yaml",
+      "level": "L0",
+      "provides": "Stale Sensor Detector: verfuegbar aber >24h unveraendert",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "vacuum",
+        "person"
+      ],
+      "pattern": "appliance/geraete_l0_vacuum_schedule.yaml",
+      "level": "L0",
+      "provides": "Staubsauger-Scheduler: Start bei Abwesenheit, Stopp bei Rueckkehr",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "light",
+        "cover"
+      ],
+      "pattern": "logic/logik_l0_morning_routine.yaml",
+      "level": "L0",
+      "provides": "Morgen-Routine (Rollladen, Licht, Kaffee, Heizung)",
+      "priority": 2
+    },
+    {
+      "requires": [
+        "switch"
+      ],
+      "pattern": "energy/energie_l0_water_heater_schedule.yaml",
+      "level": "L0",
+      "provides": "Warmwasser-Scheduler (Zeitplan, PV, Smart)",
+      "priority": 2
+    }
+  ],
+  "_matching_rules": {
+    "algorithm": "Longest match wins. Bei gleicher Länge: niedrigere Priority-Zahl gewinnt.",
+    "priority_0": "PFLICHT — wird IMMER empfohlen wenn Entities vorhanden (Sicherheit)",
+    "priority_1": "Standard-Empfehlung",
+    "priority_2": "Alternative (einfacher/anders)",
+    "priority_3": "Spezial-Use-Case",
+    "priority_4": "Ergänzung (zusätzlich zu einem anderen Muster)"
+  }
+}

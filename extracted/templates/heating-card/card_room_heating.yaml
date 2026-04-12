@@ -1,0 +1,73 @@
+# card_room_heating.yaml — Heizungs-Card fuer Raum-Dashboard
+# Template fuer lily-agent
+#
+# Anwendung durch LIA:
+# 1. Fuer jeden Raum mit Heizgruppe (device_model "HmIP-HEATING") diese Card ins Raum-Dashboard einfuegen
+#    Erkennung NICHT ueber Entity-Namen — immer ueber device_model
+# 2. Entity-IDs aus dem System lesen (lia query)
+# 3. Sensoren: Luftfeuchtigkeit, Taupunkt, Ventil-Oeffnungsgrad — nur einfuegen wenn vorhanden
+# 4. Unten: Button-Link zum Wochenprogramm-Dashboard
+#
+# Regeln:
+# - ALLE Entities (climate + sensor) muessen zum selben HmIP-HEATING Geraet gehoeren
+# - NIE Sensoren von Wandthermostat, TRV oder anderen Geraeten mischen
+# - Die Heizgruppe ist Single Source of Truth fuer: Temperatur, Feuchtigkeit, Taupunkt, Ventil
+# - Sensoren die nicht existieren: weglassen, nicht mit Platzhalter
+# - Per WebSocket API ins Raum-Dashboard schreiben
+# - Icon: passendes hue:room-* Icon fuer den Raum (z.B. hue:room-storage, hue:room-living)
+
+# TEMPLATE — LIA ersetzt RAUM_NAME, HEIZGRUPPE_ENTITY, SENSOR_PREFIX, RAUM_ICON
+type: grid
+cards:
+  - type: heading
+    heading: RAUM_NAME
+    heading_style: title
+    icon: RAUM_ICON
+  - type: thermostat
+    entity: HEIZGRUPPE_ENTITY
+    name: Heizung
+    show_current_as_primary: true
+    features:
+      - type: climate-hvac-modes
+    grid_options:
+      columns: full
+  # Nur einfuegen wenn Sensor existiert:
+  - type: tile
+    entity: SENSOR_PREFIX_luftfeuchtigkeit
+    features_position: bottom
+    vertical: false
+    show_entity_picture: false
+    hide_state: false
+    name: Luftfeuchtigkeit
+  # Nur einfuegen wenn Sensor existiert:
+  - type: tile
+    entity: SENSOR_PREFIX_taupunkt
+    features_position: bottom
+    vertical: false
+    name: Taupunkt
+  # Nur einfuegen wenn Sensor existiert:
+  - type: tile
+    entity: SENSOR_PREFIX_ventil_offnungsgrad
+    features_position: bottom
+    vertical: false
+    name: Ventil-Oeffnungsgrad
+    grid_options:
+      columns: full
+  # Link zum Wochenprogramm-Dashboard
+  - type: button
+    name: Wochenprogramm bearbeiten
+    icon: mdi:calendar-clock
+    tap_action:
+      action: navigate
+      navigation_path: /heizung-wochenprogramme/wochenprogramme
+
+# Raum-Icon Mapping (LIA waehlt passend):
+# KG Speisekammer → hue:room-storage
+# EG Flur / OG Flur → hue:room-hallway
+# EG Spielzimmer → hue:room-kids
+# EG Wohnzimmer → hue:room-living
+# EG Esszimmer → hue:room-dining
+# EG Kueche → hue:room-kitchen
+# EG Badezimmer / OG Badezimmer → hue:room-bathroom
+# OG Kinderzimmer → hue:room-kids
+# OG Schlafzimmer → hue:room-bedroom

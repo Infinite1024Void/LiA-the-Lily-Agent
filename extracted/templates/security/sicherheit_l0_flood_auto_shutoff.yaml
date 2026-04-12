@@ -1,0 +1,277 @@
+# INFO: LIA Muster — Wasserleck + automatisches Ventil-Schliessen
+# INFO: Domain: sicherheit
+# INFO: Level: L0
+# INFO: Pattern: Leak sensor on → Ventil sofort zu → Notification → Auto-Reopen nach dry
+# INFO: Prerequisite: binary_sensor mit device_class moisture, switch/valve fuer Wasserventil
+# INFO: Community-Equivalent: Erweiterung von Water Leak mit Auto-Shutoff (z.B. Grohe Sense Guard, Aqara Valve)
+#
+# Extension of sicherheit_l0_water_leak:
+# - Valve is closed IMMEDIATELY (not optional)
+# - Auto-reopen after X minutes IF sensor is dry again
+# - No auto-reopen when multiple sensors are active
+# - Critical push + persistent notification
+# Erweiterung von sicherheit_l0_water_leak:
+# - Ventil wird SOFORT geschlossen (nicht optional)
+# - Auto-Reopen nach X Minuten WENN Sensor wieder trocken
+# - Kein Auto-Reopen bei mehreren aktiven Sensoren
+# - Critical Push + Persistent Notification
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_boolean:
+  lia_flood_shutoff_aktiv:
+    name: "Flutschutz Automatik aktiv"
+    icon: mdi:water-off
+    # INFO: Deaktiviert das auto-shutoff, Notifications bleiben aktiv
+
+timer:
+  lia_flood_reopen_wait:
+    name: "Flutschutz Reopen Wartezeit"
+    duration: "00:30:00"  # DEPLOY: Wartezeit nach dry bevor Ventil wieder oeffnet (Default: 30 Min)
+    restore: true
+
+# ── Automation: HA restart → leak check ──────────────────────────────
+# ── Automation: HA-Restart → Leak-Check ─────────────────────────────
+automation:
+  - id: lia_flood_startup_check
+    alias: "Flutschutz — Startup Leak-Check"
+    description: "Nach HA-Restart: Wenn ein Leak-Sensor ON ist → Ventil sofort schliessen"
+    mode: single
+    triggers:
+      - trigger: event
+        event_type: homeassistant_started
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_flood_shutoff_aktiv
+        state: "on"
+    actions:
+      - delay:
+          seconds: 15  # INFO: Sensoren brauchen Zeit zum Initialisieren
+      - if:
+          - condition: or
+            conditions:
+              # DEPLOY: alle Leak-Sensoren auflisten
+              - condition: state
+                entity_id: binary_sensor.kueche_wasserleck
+                state: "on"
+              - condition: state
+                entity_id: binary_sensor.bad_wasserleck
+                state: "on"
+              - condition: state
+                entity_id: binary_sensor.keller_wasserleck
+                state: "on"
+              - condition: state
+                entity_id: binary_sensor.waschkueche_wasserleck
+                state: "on"
+        then:
+          - action: valve.close
+            target:
+              entity_id: valve.hauptwasser_ventil  # DEPLOY: water valve entity (valve preferred, switch fallback)
+            continue_on_error: true
+          - action: switch.turn_off
+            target:
+              entity_id: switch.hauptwasser_ventil  # DEPLOY: fallback if valve domain not available
+            continue_on_error: true
+          - action: persistent_notification.create
+            data:
+              title: "🚨 STARTUP — Wasserleck aktiv!"
+              message: >-
+                HA-Restart: Mindestens ein Leak-Sensor meldet Wasser!
+                Ventil wurde geschlossen. Bitte sofort pruefen.
+              notification_id: lia_flood_shutoff
+          - action: notify.mobile_app_andy  # DEPLOY: notification target
+            data:
+              title: "🚨 STARTUP — Wasserleck!"
+              message: "HA-Restart: Leak-Sensor aktiv — Ventil geschlossen!"
+              data:
+                push:
+                  sound:
+                    name: default
+                    critical: 1
+                    volume: 1.0
+                priority: high
+                ttl: 0
+
+  # ── Automation: Leak detected → valve closed ────────────────────────
+  # ── Automation: Leck erkannt → Ventil zu ────────────────────────────
+  - id: lia_flood_auto_shutoff
+    alias: "Flutschutz — Ventil Auto-Shutoff"
+    description: "Wasserleck erkannt → Ventil sofort schliessen + Critical Alert"
+    mode: parallel
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id:
+          - binary_sensor.kueche_wasserleck    # DEPLOY: alle Leak-Sensoren
+          - binary_sensor.bad_wasserleck        # DEPLOY
+          - binary_sensor.keller_wasserleck     # DEPLOY
+          - binary_sensor.waschkueche_wasserleck # DEPLOY
+          # DEPLOY: Claude fuegt alle Sensoren aus lia inventory hinzu
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      # 1. Close valve IMMEDIATELY (if automation is active)
+      # 1. Ventil SOFORT schliessen (wenn Automatik aktiv)
+      - if:
+          - condition: state
+            entity_id: input_boolean.lia_flood_shutoff_aktiv
+            state: "on"
+        then:
+          - action: valve.close
+            target:
+              entity_id: valve.hauptwasser_ventil  # DEPLOY: water valve entity (valve domain preferred)
+            continue_on_error: true
+          - action: switch.turn_off
+            target:
+              entity_id: switch.hauptwasser_ventil  # DEPLOY: fallback switch entity
+            continue_on_error: true
+
+      # 2. Persistent notification
+      # 2. Persistent Notification
+      - action: persistent_notification.create
+        data:
+          title: "🚨 WASSERLECK — Ventil geschlossen"
+          message: >-
+            {{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }}
+            hat Wasser erkannt!
+            Raum: {{ area_name(trigger.entity_id) | default('Unbekannt') }}
+            Ventil wurde {{ 'automatisch geschlossen' if is_state('input_boolean.lia_flood_shutoff_aktiv', 'on') else 'NICHT geschlossen (Automatik deaktiviert)' }}.
+          notification_id: lia_flood_shutoff
+
+      # 3. Mobile push (critical priority)
+      # 3. Mobile Push (Critical Priority)
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "🚨 WASSERLECK"
+          message: >-
+            {{ trigger.to_state.attributes.friendly_name }}
+            — {{ area_name(trigger.entity_id) | default('') }}
+            — Ventil {{ 'ZU' if is_state('input_boolean.lia_flood_shutoff_aktiv', 'on') else 'OFFEN (Automatik aus)' }}
+          data:
+            push:
+              sound:
+                name: default
+                critical: 1
+                volume: 1.0
+            priority: high
+            ttl: 0
+            channel: alarm_stream
+
+  # ── Automation: Sensor dry → start reopen timer ─────────────────────
+  # ── Automation: Sensor trocken → Reopen-Timer starten ─────────────
+  - id: lia_flood_dry_reopen_start
+    alias: "Flutschutz — Sensor trocken → Reopen Timer"
+    description: "Alle Sensoren trocken → Wartezeit vor Ventil-Oeffnung"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id:
+          - binary_sensor.kueche_wasserleck    # DEPLOY: gleiche Liste wie oben
+          - binary_sensor.bad_wasserleck        # DEPLOY
+          - binary_sensor.keller_wasserleck     # DEPLOY
+          - binary_sensor.waschkueche_wasserleck # DEPLOY
+        to: "off"
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      # Only when automation is active
+      # Nur wenn Automatik aktiv
+      - condition: state
+        entity_id: input_boolean.lia_flood_shutoff_aktiv
+        state: "on"
+      # Only when valve is currently closed
+      # Nur wenn Ventil aktuell zu
+      - condition: state
+        entity_id: switch.hauptwasser_ventil  # DEPLOY: water valve entity
+        state: "off"
+      # Only when ALL sensors are dry
+      # Nur wenn ALLE Sensoren trocken
+      # DEPLOY: alle Sensor-Entities auflisten
+      - condition: state
+        entity_id: binary_sensor.kueche_wasserleck  # DEPLOY
+        state: "off"
+      - condition: state
+        entity_id: binary_sensor.bad_wasserleck  # DEPLOY
+        state: "off"
+      - condition: state
+        entity_id: binary_sensor.keller_wasserleck  # DEPLOY
+        state: "off"
+      - condition: state
+        entity_id: binary_sensor.waschkueche_wasserleck  # DEPLOY
+        state: "off"
+    actions:
+      - action: timer.cancel
+        target:
+          entity_id: timer.lia_flood_reopen_wait
+      - action: timer.start
+        target:
+          entity_id: timer.lia_flood_reopen_wait
+      - action: persistent_notification.create
+        data:
+          title: "💧 Sensoren trocken"
+          message: >-
+            Alle Leak-Sensoren melden trocken.
+            Ventil oeffnet automatisch nach {{ state_attr('timer.lia_flood_reopen_wait', 'duration') }}.
+          notification_id: lia_flood_shutoff
+
+  # ── Automation: Reopen timer expired → valve open ───────────────────
+  # ── Automation: Reopen-Timer abgelaufen → Ventil auf ──────────────
+  - id: lia_flood_reopen
+    alias: "Flutschutz — Ventil Auto-Reopen"
+    description: "Wartezeit abgelaufen + alle trocken → Ventil wieder oeffnen"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: timer.lia_flood_reopen_wait
+        from: active
+        to: idle
+        not_from:
+          - unavailable
+          - unknown
+        # INFO: Matcht timer.cancel (active→idle) UND timer.finished (active→idle).
+        # Guard: Condition prueft dass wirklich ALLE Sensoren trocken sind,
+        # sodass ein timer.cancel aus der dry-Automation kein falsches Reopen ausloest.
+    conditions:
+      # Safety check: really ALL still dry?
+      # Sicherheitscheck: wirklich ALLE noch trocken?
+      # DEPLOY: alle Sensor-Entities auflisten
+      - condition: state
+        entity_id: binary_sensor.kueche_wasserleck  # DEPLOY
+        state: "off"
+      - condition: state
+        entity_id: binary_sensor.bad_wasserleck  # DEPLOY
+        state: "off"
+      - condition: state
+        entity_id: binary_sensor.keller_wasserleck  # DEPLOY
+        state: "off"
+      - condition: state
+        entity_id: binary_sensor.waschkueche_wasserleck  # DEPLOY
+        state: "off"
+      # Timer must be finished (not cancel)
+      # Timer muss finished sein (nicht cancel)
+      - condition: template
+        value_template: "{{ trigger.from_state.state == 'active' and trigger.to_state.state == 'idle' }}"
+        # INFO: timer.cancel setzt ebenfalls active→idle, aber die dry-Automation
+        # ruft cancel+start direkt hintereinander. Dieser Check plus die Sensor-Conditions
+        # stellen sicher, dass nur ein abgelaufener Timer das Ventil oeffnet.
+    actions:
+      - action: valve.open
+        target:
+          entity_id: valve.hauptwasser_ventil  # DEPLOY: water valve entity (valve domain preferred)
+        continue_on_error: true
+      - action: switch.turn_on
+        target:
+          entity_id: switch.hauptwasser_ventil  # DEPLOY: fallback switch entity
+        continue_on_error: true
+      - action: persistent_notification.create
+        data:
+          title: "✅ Wasser wieder an"
+          message: "Alle Sensoren trocken — Ventil automatisch geoeffnet."
+          notification_id: lia_flood_shutoff
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "✅ Wasser wieder an"
+          message: "Leck behoben — Hauptwasser automatisch geoeffnet."

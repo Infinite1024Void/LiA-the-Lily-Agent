@@ -1,0 +1,300 @@
+# ============================================================
+# Heating L1 FSM — Radiator (Heizkörper)
+# lily-agent | SmarthomeLily | GPL v3
+#
+# States: OFF → COMFORT → ECO → FROST → BOOST
+#
+# PLATZHALTER:
+#   XX_RAUM          → z.B. wohnzimmer
+#   CLIMATE_ENTITY   → climate.XX_raum_heizung
+#   SCHEDULE_ENTITY  → schedule.XX_raum_heizung (optional)
+#   PRESENCE_ENTITY  → person.bewohner
+#   WINDOW_ENTITY    → binary_sensor.XX_raum_fenster (optional)
+#   TEMP_COMFORT     → z.B. 21.0
+#   TEMP_ECO         → z.B. 18.0
+#   TEMP_FROST       → z.B. 5.0
+#   TEMP_BOOST       → z.B. 25.0
+#   BOOST_DURATION   → z.B. "00:30:00"
+#
+# DEPLOY:
+#   1. Package → packages/XX_raum_heating.yaml
+#   2. Automation → automations.yaml
+#   3. ha core restart
+# ============================================================
+
+# ── PACKAGE ──
+
+input_select:
+  heating_XX_RAUM_state:
+    name: "Heizung XX_RAUM State"
+    icon: mdi:radiator
+    options:
+      - "OFF"
+      - COMFORT
+      - ECO
+      - FROST
+      - BOOST
+
+timer:
+  heating_XX_RAUM_boost:
+    name: "XX_RAUM Boost Timer"
+    icon: mdi:timer-outline
+
+input_number:
+  heating_XX_RAUM_comfort_temp:
+    name: "XX_RAUM Komfort-Temp"
+    min: 16
+    max: 25
+    step: 0.5
+    unit_of_measurement: "°C"
+    icon: mdi:thermometer
+  heating_XX_RAUM_eco_temp:
+    name: "XX_RAUM Eco-Temp"
+    min: 14
+    max: 22
+    step: 0.5
+    unit_of_measurement: "°C"
+    icon: mdi:thermometer-low
+
+# ── AUTOMATION ──
+
+automation:
+- alias: "Heizung XX_RAUM FSM"
+  id: heating_XX_RAUM_fsm
+  description: "Radiator-FSM: OFF/COMFORT/ECO/FROST/BOOST"
+  mode: queued
+  max: 10
+  trigger:
+    # Schedule
+    - trigger: state
+      entity_id: SCHEDULE_ENTITY
+      to: "on"
+      id: schedule_on
+    - trigger: state
+      entity_id: SCHEDULE_ENTITY
+      to: "off"
+      id: schedule_off
+    # Presence
+    - trigger: state
+      entity_id: PRESENCE_ENTITY
+      to: "not_home"
+      not_from:
+        - unavailable
+        - unknown
+      id: nobody_home
+    - trigger: state
+      entity_id: PRESENCE_ENTITY
+      to: "home"
+      not_from:
+        - unavailable
+        - unknown
+      id: somebody_home
+    # Window
+    - trigger: state
+      entity_id: WINDOW_ENTITY
+      to: "on"
+      for: "00:02:00"
+      not_from:
+        - unavailable
+        - unknown
+      id: window_open
+    - trigger: state
+      entity_id: WINDOW_ENTITY
+      to: "off"
+      not_from:
+        - unavailable
+        - unknown
+      id: window_closed
+    # Boost Timer
+    - trigger: state
+      entity_id: timer.heating_XX_RAUM_boost
+      to: idle
+      from: active
+      id: boost_expired
+    # HA Restart
+    - trigger: homeassistant
+      event: start
+      id: ha_start
+  action:
+    - choose:
+        # ── Schedule ON → COMFORT ──
+        - conditions:
+            - condition: trigger
+              id: schedule_on
+          sequence:
+            - action: input_select.select_option
+              target:
+                entity_id: input_select.heating_XX_RAUM_state
+              data:
+                option: COMFORT
+            - action: climate.set_temperature
+              target:
+                entity_id: CLIMATE_ENTITY
+              data:
+                temperature: "{{ states('input_number.heating_XX_RAUM_comfort_temp') | float(TEMP_COMFORT) }}"
+
+        # ── Schedule OFF → OFF ──
+        - conditions:
+            - condition: trigger
+              id: schedule_off
+          sequence:
+            - action: timer.cancel
+              target:
+                entity_id: timer.heating_XX_RAUM_boost
+            - action: input_select.select_option
+              target:
+                entity_id: input_select.heating_XX_RAUM_state
+              data:
+                option: "OFF"
+            - action: climate.set_temperature
+              target:
+                entity_id: CLIMATE_ENTITY
+              data:
+                temperature: TEMP_FROST
+
+        # ── Nobody home → ECO ──
+        - conditions:
+            - condition: trigger
+              id: nobody_home
+            - condition: state
+              entity_id: input_select.heating_XX_RAUM_state
+              state: COMFORT
+          sequence:
+            - action: input_select.select_option
+              target:
+                entity_id: input_select.heating_XX_RAUM_state
+              data:
+                option: ECO
+            - action: climate.set_temperature
+              target:
+                entity_id: CLIMATE_ENTITY
+              data:
+                temperature: "{{ states('input_number.heating_XX_RAUM_eco_temp') | float(TEMP_ECO) }}"
+
+        # ── Somebody home → COMFORT ──
+        - conditions:
+            - condition: trigger
+              id: somebody_home
+            - condition: state
+              entity_id: input_select.heating_XX_RAUM_state
+              state: ECO
+          sequence:
+            - action: input_select.select_option
+              target:
+                entity_id: input_select.heating_XX_RAUM_state
+              data:
+                option: COMFORT
+            - action: climate.set_temperature
+              target:
+                entity_id: CLIMATE_ENTITY
+              data:
+                temperature: "{{ states('input_number.heating_XX_RAUM_comfort_temp') | float(TEMP_COMFORT) }}"
+
+        # ── Window open → FROST ──
+        - conditions:
+            - condition: trigger
+              id: window_open
+          sequence:
+            - action: input_select.select_option
+              target:
+                entity_id: input_select.heating_XX_RAUM_state
+              data:
+                option: FROST
+            - action: climate.set_temperature
+              target:
+                entity_id: CLIMATE_ENTITY
+              data:
+                temperature: TEMP_FROST
+
+        # ── Window closed → COMFORT (wenn Schedule aktiv) ──
+        - conditions:
+            - condition: trigger
+              id: window_closed
+            - condition: state
+              entity_id: input_select.heating_XX_RAUM_state
+              state: FROST
+          sequence:
+            - if:
+                - condition: state
+                  entity_id: SCHEDULE_ENTITY
+                  state: "on"
+              then:
+                - action: input_select.select_option
+                  target:
+                    entity_id: input_select.heating_XX_RAUM_state
+                  data:
+                    option: COMFORT
+                - action: climate.set_temperature
+                  target:
+                    entity_id: CLIMATE_ENTITY
+                  data:
+                    temperature: "{{ states('input_number.heating_XX_RAUM_comfort_temp') | float(TEMP_COMFORT) }}"
+              else:
+                - action: input_select.select_option
+                  target:
+                    entity_id: input_select.heating_XX_RAUM_state
+                  data:
+                    option: "OFF"
+                - action: climate.set_temperature
+                  target:
+                    entity_id: CLIMATE_ENTITY
+                  data:
+                    temperature: TEMP_FROST
+
+        # ── Boost expired → zurueck ──
+        - conditions:
+            - condition: trigger
+              id: boost_expired
+            - condition: state
+              entity_id: timer.heating_XX_RAUM_boost
+              state: idle
+          sequence:
+            - action: input_select.select_option
+              target:
+                entity_id: input_select.heating_XX_RAUM_state
+              data:
+                option: COMFORT
+            - action: climate.set_temperature
+              target:
+                entity_id: CLIMATE_ENTITY
+              data:
+                temperature: "{{ states('input_number.heating_XX_RAUM_comfort_temp') | float(TEMP_COMFORT) }}"
+
+        # ── HA Restart → Reconciliation ──
+        - conditions:
+            - condition: trigger
+              id: ha_start
+          sequence:
+            - delay: "00:00:30"
+            - choose:
+                - conditions:
+                    - condition: state
+                      entity_id: input_select.heating_XX_RAUM_state
+                      state: BOOST
+                  sequence:
+                    # Boost Timer war aktiv → Timer neu starten (Rest unbekannt → voll)
+                    - action: timer.start
+                      target:
+                        entity_id: timer.heating_XX_RAUM_boost
+                      data:
+                        duration: BOOST_DURATION
+                    - action: climate.set_temperature
+                      target:
+                        entity_id: CLIMATE_ENTITY
+                      data:
+                        temperature: TEMP_BOOST
+              default:
+                # Alle anderen States: Temp passend setzen
+                - action: climate.set_temperature
+                  target:
+                    entity_id: CLIMATE_ENTITY
+                  data:
+                    temperature: >-
+                      {% set st = states('input_select.heating_XX_RAUM_state') %}
+                      {% if st == 'COMFORT' %}
+                        {{ states('input_number.heating_XX_RAUM_comfort_temp') | float(TEMP_COMFORT) }}
+                      {% elif st == 'ECO' %}
+                        {{ states('input_number.heating_XX_RAUM_eco_temp') | float(TEMP_ECO) }}
+                      {% else %}
+                        TEMP_FROST
+                      {% endif %}

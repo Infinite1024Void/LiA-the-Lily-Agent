@@ -1,0 +1,67 @@
+# l0_cover_sun_guarded.yaml
+# L0 — Rolladen AUF/ZU nach Sonne MIT Mindest-/Maximalzeit
+# Loest das #1 Community-Problem: "Rolladen geht im Sommer um 4:50 auf"
+#
+# Logik AUF:  Dual-Trigger (sun + time) — wer SPAETER kommt gewinnt
+#             Condition prueft ob es hell genug UND spaet genug ist
+# Logik ZU:   Sun-Trigger mit Fallback-Maximalzeit
+#
+# ANPASSEN:
+#   XX    → Raumkuerzel (02, 03 ...)
+#   RAUM  → Raumname (Schlafzimmer, Wohnzimmer ...)
+#   <cover_entity>    → cover Entity (oder Liste)
+#   min_open_time     → Frueheste Oeffnung (z.B. "06:30:00")
+#   max_open_time     → Spaeteste Oeffnung (z.B. "09:00:00")
+#   sunrise_offset    → Offset nach Sunrise (z.B. "00:15:00")
+#   sunset_offset     → Offset vor Sunset (z.B. "-00:15:00")
+#   max_close_time    → Spaeteste Schliessung (z.B. "22:00:00")
+#
+# smarthomelily | GNU GPL v3
+
+# --- AUF (Sonne ODER Mindestzeit — wer spaeter kommt) ---
+- id: "l0_XX_RAUM_cover_open_sun"
+  alias: "XX RAUM Rolladen AUF (Sonne+Guard)"
+  description: "L0 Split AUF — Sonnenaufgang aber nicht vor min_open_time"
+  mode: single
+  triggers:
+    - trigger: sun
+      event: sunrise
+      offset: "sunrise_offset"
+    - trigger: time
+      at: "max_open_time"
+  conditions:
+    - condition: sun
+      after: sunrise
+    - condition: time
+      after: "min_open_time"
+    - condition: not
+      conditions:
+        - condition: state
+          entity_id: <cover_entity>
+          state: "open"
+  actions:
+    - action: cover.open_cover
+      target:
+        entity_id: <cover_entity>
+
+# --- ZU (Sonnenuntergang mit Guard) ---
+- id: "l0_XX_RAUM_cover_close_sun"
+  alias: "XX RAUM Rolladen ZU (Sonne+Guard)"
+  description: "L0 Split ZU — Sonnenuntergang aber nicht nach max_close_time"
+  mode: single
+  triggers:
+    - trigger: sun
+      event: sunset
+      offset: "sunset_offset"
+    - trigger: time
+      at: "max_close_time"
+  conditions:
+    - condition: not
+      conditions:
+        - condition: state
+          entity_id: <cover_entity>
+          state: "closed"
+  actions:
+    - action: cover.close_cover
+      target:
+        entity_id: <cover_entity>

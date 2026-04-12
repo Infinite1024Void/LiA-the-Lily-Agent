@@ -1,0 +1,94 @@
+# l0_actionable_notification.yaml
+# L0 — Actionable Notification (Mobile App mit Aktions-Buttons)
+# lily-agent
+#
+# Sendet eine Notification mit 1-2 Aktions-Buttons an die Mobile App.
+# Nutzer tippt Button → HA fuehrt Aktion aus.
+#
+# Quelle: Actionable Android Notifications Blueprint (146K Views)
+#
+# Use Cases:
+#   - Tuerklingel → "Tuer oeffnen" / "Ignorieren"
+#   - Wassermelder → "Ventil schliessen" / "Fehlalarm"
+#   - Garagentor offen nachts → "Tor schliessen" / "OK lassen"
+#   - Waschmaschine fertig → "Erinnerung in 15 Min" / "Erledigt"
+#
+# ANPASSEN:
+#   <trigger_entity>  → Entity die die Notification ausloest
+#   <trigger_state>   → State der triggert (z.B. "on", "open", "detected")
+#   <notify_target>   → notify.mobile_app_XXX (Geraetename)
+#   <notification_title> → Titel der Notification
+#   <notification_msg>   → Text der Notification
+#   <action1_title>   → Button 1 Text (z.B. "Tuer oeffnen")
+#   <action1_tag>     → Button 1 Tag (z.B. "OPEN_DOOR") — nur [A-Z_]
+#   <action1_service> → Service fuer Button 1 (z.B. lock.unlock)
+#   <action1_entity>  → Entity fuer Button 1 (z.B. lock.haustuer)
+#   <action2_title>   → Button 2 Text (optional — entfernen wenn nicht noetig)
+#   <action2_tag>     → Button 2 Tag
+#
+# Hinweise:
+#   - Tags muessen pro Automation eindeutig sein
+#   - Android: Buttons erscheinen in der Notification
+#   - iOS: Buttons erscheinen nach langem Druecken
+#   - timeout: Automation wartet max 10 Min auf Antwort
+#
+# smarthomelily | GNU GPL v3
+
+- id: "l0_actionable_XX_RAUM"
+  alias: "XX RAUM Actionable Notification"
+  description: "L0 — Notification mit Aktions-Buttons"
+  mode: restart
+
+  triggers:
+    - trigger: state
+      entity_id: <trigger_entity>
+      to: "<trigger_state>"
+      not_from:
+        - unavailable
+        - unknown
+
+  conditions: []
+
+  actions:
+    - action: <notify_target>
+      data:
+        title: "<notification_title>"
+        message: "<notification_msg>"
+        data:
+          actions:
+            - action: "<action1_tag>"
+              title: "<action1_title>"
+            # --- Button 2 (optional — entfernen wenn nicht noetig) ---
+            - action: "<action2_tag>"
+              title: "<action2_title>"
+
+    # Auf Button-Druck warten (max 10 Min)
+    - wait_for_trigger:
+        - trigger: event
+          event_type: mobile_app_notification_action
+          event_data:
+            action: "<action1_tag>"
+        - trigger: event
+          event_type: mobile_app_notification_action
+          event_data:
+            action: "<action2_tag>"
+      timeout: "00:10:00"
+      continue_on_timeout: true
+
+    # Aktion basierend auf Button
+    - choose:
+        - conditions:
+            - condition: template
+              value_template: "{{ wait.trigger and wait.trigger.event.data.action == '<action1_tag>' }}"
+          sequence:
+            - action: <action1_service>
+              target:
+                entity_id: <action1_entity>
+        # --- Button 2 Aktion (optional) ---
+        # - conditions:
+        #     - condition: template
+        #       value_template: "{{ wait.trigger and wait.trigger.event.data.action == '<action2_tag>' }}"
+        #   sequence:
+        #     - action: <action2_service>
+        #       target:
+        #         entity_id: <action2_entity>

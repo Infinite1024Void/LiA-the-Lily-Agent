@@ -1,0 +1,10 @@
+# Helper scaffold — unavailable / unknown entity rollup
+template:
+  - sensor:
+      - name: unavailable_entities
+        unique_id: unavailable_entities
+        state: >
+          {{ states
+             | selectattr('state', 'in', ['unavailable', 'unknown'])
+             | map(attribute='entity_id')
+             | join(', ') }}

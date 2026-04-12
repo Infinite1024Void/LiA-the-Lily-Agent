@@ -1,0 +1,53 @@
+# INFO: LIA Muster — Verbrauchs-Anomalie-Erkennung
+# INFO: Domain: energie
+# INFO: Level: L0
+# INFO: Pattern: Tagesverbrauch > 150% des 7-Tage-Durchschnitts → Warnung
+# INFO: Prerequisite: sensor (energy kWh) mit Tagesstatistik
+#
+# Detects unusually high power consumption — e.g. forgotten devices,
+# defective heating elements, or leaks in hot water pipes.
+# Erkennt ungewoehnlich hohen Stromverbrauch — z.B. vergessene Geraete,
+# defekte Heizstaebe, oder Lecks in Warmwasserleitungen.
+
+# ── Helper: 7-day average ────────────────────────────────────────────
+# ── Helper: 7-Tage-Durchschnitt ─────────────────────────────────────
+sensor:
+  - platform: statistics
+    name: "Stromverbrauch 7-Tage Durchschnitt"
+    entity_id: sensor.stromzaehler_tagesverbrauch  # DEPLOY: daily energy sensor (kWh)
+    state_characteristic: mean
+    sampling_size: 7
+    max_age:
+      days: 7
+
+# ── Automation ───────────────────────────────────────────────────────
+automation:
+  - id: lia_power_anomaly
+    alias: "Energie — Verbrauchs-Anomalie"
+    description: "Warnt wenn Tagesverbrauch deutlich ueber Durchschnitt liegt"
+    mode: single
+    triggers:
+      - trigger: time
+        at: "22:00:00"  # DEPLOY: Abend-Check (Tagesverbrauch fast komplett)
+    conditions:
+      - condition: template
+        value_template: >-
+          {% set today = states('sensor.stromzaehler_tagesverbrauch') | float(0) %}
+          {% set avg = states('sensor.stromverbrauch_7_tage_durchschnitt') | float(0) %}
+          {# DEPLOY: match sensor entities #}
+          {{ avg > 0 and today > (avg * 1.5) }}
+          {# INFO: 150% des Durchschnitts = Anomalie #}
+    actions:
+      - variables:
+          today_kwh: "{{ states('sensor.stromzaehler_tagesverbrauch') | float(0) | round(1) }}"
+          avg_kwh: "{{ states('sensor.stromverbrauch_7_tage_durchschnitt') | float(0) | round(1) }}"
+          pct: "{{ ((today_kwh / avg_kwh) * 100) | round(0) if avg_kwh > 0 else '?' }}"
+      - action: persistent_notification.create
+        data:
+          title: "⚡ Verbrauchs-Anomalie"
+          message: >-
+            Heutiger Verbrauch: {{ today_kwh }} kWh ({{ pct }}% des Durchschnitts)
+            7-Tage-Durchschnitt: {{ avg_kwh }} kWh
+
+            Moeglicherweise vergessene Geraete oder ein Defekt.
+          notification_id: lia_power_anomaly

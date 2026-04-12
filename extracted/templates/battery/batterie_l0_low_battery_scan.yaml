@@ -1,0 +1,129 @@
+# OPTIONAL: If Battery Notes (HACS) is installed, battery type info (CR2032, AA, etc.)
+# can be added to the notification: "Sensor X low (15%) — Battery: CR2032"
+# OPTIONAL: Wenn Battery Notes (HACS) installiert ist, kann
+# die Batterie-Typ-Info (CR2032, AA, etc.) in der Notification
+# ergänzt werden: "Sensor X niedrig (15%) — Batterie: CR2032"
+#
+# INFO: LIA Muster — Automatischer Batterie-Scan (Auto-Discovery)
+# INFO: Domain: batterie
+# INFO: Level: L0
+# INFO: Community-Equivalent: Low Battery Detection (sbyx, 501k Views)
+# INFO: Pattern: Taeglich alle device_class=battery scannen → Notification
+# INFO: Prerequisite: Keine — Auto-Discovery findet alle Batterie-Sensoren
+#
+# Improvements over community blueprint:
+# Verbesserungen gegenueber Community-Blueprint:
+# - Severity levels (CRITICAL < 5%, WARNING < 20%)
+# - Severity-Stufen (CRITICAL < 5%, WARNING < 20%)
+# - Area/floor assignment in message
+# - Area/Floor-Zuordnung in Meldung
+# - "Already reported" tracking (no spam)
+# - "Bereits gemeldet" Tracking (kein Spam)
+# - Immediate trigger at < 5% (not just daily)
+# - Sofort-Trigger bei < 5% (nicht nur taeglich)
+
+# ── Helper: Letzte Meldung tracken ───────────────────────────────────
+input_text:
+  lia_battery_last_reported:
+    name: "Batterie — Zuletzt gemeldet"
+    max: 1000
+    # Kein initial: — HA stellt letzten Wert aus .storage wieder her (AP-10)
+
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  - id: lia_battery_daily_scan
+    alias: "Batterie — Taeglicher Scan"
+    description: "Prueft alle Batteriesensoren und meldet niedrige Staende"
+    mode: single
+    triggers:
+      - trigger: time
+        at: "10:00:00"  # DEPLOY: Tageszeit fuer den Scan
+    conditions: []
+    actions:
+      - variables:
+          threshold: 20  # DEPLOY: warning threshold (%)
+          critical: 5    # DEPLOY: critical threshold (%)
+          exclude: []    # DEPLOY: entity_ids die ignoriert werden sollen
+          # Find all battery sensors
+          # Alle Batterie-Sensoren finden
+          low_batteries: >-
+            {% set ns = namespace(items=[]) %}
+            {% for state in states.sensor
+               if state.attributes.device_class == 'battery'
+               and state.state not in ['unavailable', 'unknown', 'None']
+               and state.entity_id not in exclude
+               and state.state | int(101) < threshold %}
+              {% set area = area_name(state.entity_id) | default('Unbekannt') %}
+              {% set level = state.state | int(0) %}
+              {% set sev = 'CRITICAL' if level < critical else 'WARNING' %}
+              {% set ns.items = ns.items + [
+                sev ~ ' | ' ~ (state.attributes.friendly_name | default(state.entity_id))
+                ~ ' (' ~ level ~ '%) — ' ~ area
+              ] %}
+            {% endfor %}
+            {% for state in states.binary_sensor
+               if state.attributes.device_class == 'battery'
+               and state.state == 'on'
+               and state.entity_id not in exclude %}
+              {% set area = area_name(state.entity_id) | default('Unbekannt') %}
+              {% set ns.items = ns.items + [
+                'WARNING | ' ~ (state.attributes.friendly_name | default(state.entity_id))
+                ~ ' (niedrig) — ' ~ area
+              ] %}
+            {% endfor %}
+            {{ ns.items | join('\n') }}
+          count: >-
+            {% set ns = namespace(n=0) %}
+            {% for state in states.sensor
+               if state.attributes.device_class == 'battery'
+               and state.state not in ['unavailable', 'unknown', 'None']
+               and state.entity_id not in exclude
+               and state.state | int(101) < threshold %}
+              {% set ns.n = ns.n + 1 %}
+            {% endfor %}
+            {% for state in states.binary_sensor
+               if state.attributes.device_class == 'battery'
+               and state.state == 'on'
+               and state.entity_id not in exclude %}
+              {% set ns.n = ns.n + 1 %}
+            {% endfor %}
+            {{ ns.n }}
+      # INFO: namespace() Pattern loest das Jinja2-Scope-Problem
+      # (der Bug in l0_battery_scheduled_scan.yaml)
+      - condition: template
+        value_template: "{{ count | int > 0 }}"
+      - action: persistent_notification.create
+        data:
+          title: "🔋 {{ count }} Batterie{{ 'n' if count | int > 1 }} niedrig"
+          message: "{{ low_batteries }}"
+          notification_id: lia_battery_low
+      # OPTIONAL: Mobile Push
+      # - action: notify.mobile_app  # DEPLOY: notification service
+      #   data:
+      #     title: "🔋 {{ count }} Batterie{{ 'n' if count | int > 1 }} niedrig"
+      #     message: "{{ low_batteries }}"
+
+  # ── Sofort-Alarm bei CRITICAL (< 5%) ────────────────────────────────
+  - id: lia_battery_critical_alert
+    alias: "Batterie — Sofort-Alarm bei Critical"
+    description: "Sofortige Warnung wenn eine Batterie unter 5% faellt"
+    mode: parallel
+    max: 5
+    triggers:
+      - trigger: numeric_state
+        entity_id: []
+        # DEPLOY: PFLICHT — Claude fuellt diese Liste aus basierend auf lia inventory.
+        # Leere Liste = Trigger feuert nie. Ohne Entities kein Critical-Alert!
+        # Beispiel:
+        # - sensor.flur_bewegung_battery
+        # - sensor.bad_fenster_battery
+        below: 5
+    conditions: []
+    actions:
+      - action: persistent_notification.create
+        data:
+          title: "⚠️ Batterie CRITICAL"
+          message: >-
+            {{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }}
+            ist bei {{ trigger.to_state.state }}%!
+          notification_id: "lia_battery_critical_{{ trigger.entity_id | replace('.', '_') }}"

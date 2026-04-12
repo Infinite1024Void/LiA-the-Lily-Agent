@@ -1,0 +1,299 @@
+# INFO: LIA Muster — Tageszonen-Lichtsteuerung FSM
+# INFO: Domain: licht
+# INFO: Level: L1 (input_select State Machine)
+# INFO: Community-Equivalent: YAMA Blueprint (116k Views) — als FSM
+# INFO: Pattern: Tageszeit → Szenen-Wechsel + Manual Override
+# INFO: Prerequisite: light entity, optional scene entities
+#
+# States: MORNING → DAY → EVENING → NIGHT → MANUAL
+#
+# MORNING:  06:00-09:00 — Warmweiss, mittlere Helligkeit
+# DAY:      09:00-18:00 — Neutralweiss, volle Helligkeit
+# EVENING:  18:00-22:00 — Warmweiss, reduzierte Helligkeit
+# NIGHT:    22:00-06:00 — Sehr warm, minimale Helligkeit (Nachtlicht)
+# MANUAL:   Nutzer hat manuell geschaltet → FSM pausiert
+#
+# DEPLOY: Uhrzeiten und Lichtparameter an Raum anpassen
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_select:
+  lia_04_wz_scene_time_state:  # DEPLOY: lia_XX_RAUM_scene_time_state
+    name: "Wohnzimmer Tagesszene Status"
+    options:
+      - morning
+      - day
+      - evening
+      - night
+      - manual
+
+input_boolean:
+  lia_04_wz_scene_time_fsm_active:  # DEPLOY: lia_XX_RAUM_scene_time_fsm_active
+    name: "Wohnzimmer Szenen-FSM aktiv"
+    icon: mdi:state-machine
+    # INFO: Flag fuer Manual Override Detection (wie licht_l2_motion_light_fsm)
+
+timer:
+  lia_04_wz_manual_scene_timer:  # DEPLOY: lia_XX_RAUM_manual_scene_timer
+    name: "Wohnzimmer Manual Scene Timer"
+    duration: "01:00:00"  # DEPLOY: Manual Override Dauer
+    restore: true
+
+# ── Automation: Tageszonen-FSM ──────────────────────────────────────
+automation:
+  - id: lia_04_wz_scene_time_fsm  # DEPLOY: lia_XX_RAUM_scene_time_fsm
+    alias: "04 Wohnzimmer — Tagesszene FSM"
+    description: "Automatischer Szenen-Wechsel nach Tageszeit mit Manual Override"
+    mode: queued
+    max: 5
+    triggers:
+      # Time-based triggers
+      # Zeitbasierte Trigger
+      - trigger: time
+        at: "06:00:00"  # DEPLOY: Morgen-Start
+        id: time_morning
+      - trigger: time
+        at: "09:00:00"  # DEPLOY: Tag-Start
+        id: time_day
+      - trigger: time
+        at: "18:00:00"  # DEPLOY: Abend-Start
+        id: time_evening
+      - trigger: time
+        at: "22:00:00"  # DEPLOY: Nacht-Start
+        id: time_night
+      # Light state changes (Manual Override Detection)
+      # Licht-State aendert sich (Manual Override Detection)
+      - trigger: state
+        entity_id: light.wohnzimmer_decke  # DEPLOY: light entity
+        not_from: [unavailable, unknown]
+        id: light_changed
+      # Manual brightness change without state change
+      # Manuelle Helligkeits-Aenderung ohne State-Wechsel
+      - trigger: state
+        entity_id: light.wohnzimmer_decke  # DEPLOY: light entity
+        attribute: brightness
+        not_from: [unavailable, unknown]
+        id: light_changed
+      # Manual override expired
+      # Manual Override abgelaufen
+      - trigger: state
+        entity_id: timer.lia_04_wz_manual_scene_timer  # DEPLOY: match timer
+        from: active
+        to: idle
+        not_from: [unavailable, unknown]
+        id: override_expired
+      # HA-Restart
+      - trigger: homeassistant
+        event: start
+        id: ha_restart
+    conditions: []
+    actions:
+      - variables:
+          state: "{{ states('input_select.lia_04_wz_scene_time_state') }}"
+          fsm_did_it: "{{ is_state('input_boolean.lia_04_wz_scene_time_fsm_active', 'on') }}"
+          light_on: "{{ is_state('light.wohnzimmer_decke', 'on') }}"
+          hour: "{{ now().hour }}"
+          # DEPLOY: match entity names
+          # Calculate time of day (for reconciliation)
+          # Tageszeit berechnen (fuer Reconciliation)
+          expected_zone: >-
+            {% if 6 <= hour < 9 %}morning
+            {% elif 9 <= hour < 18 %}day
+            {% elif 18 <= hour < 22 %}evening
+            {% else %}night{% endif %}
+      - choose:
+          # ── HA-Restart → Reconciliation ────────────────────
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              - delay:
+                  seconds: 10  # INFO: Warte auf Sensor-Init
+              - variables:
+                  # Check timer state: was manual override active before restart?
+                  # Timer-State pruefen: war Manual Override vor Restart aktiv?
+                  timer_active: "{{ is_state('timer.lia_04_wz_manual_scene_timer', 'active') }}"
+              - choose:
+                  # Timer still running → keep manual override
+                  # Timer laeuft noch → Manual Override beibehalten
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ timer_active }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_04_wz_scene_time_state
+                        data:
+                          option: manual
+                default:
+                  # No active override → set current zone
+                  # Kein aktiver Override → aktuelle Zone setzen
+                  - action: input_select.select_option
+                    target:
+                      entity_id: input_select.lia_04_wz_scene_time_state
+                    data:
+                      option: "{{ expected_zone }}"
+
+          # ── Manual Override Detection ──────────────────────
+          - conditions:
+              - condition: trigger
+                id: light_changed
+              - condition: template
+                value_template: "{{ not fsm_did_it }}"
+            sequence:
+              # Restart timer on EVERY manual intervention
+              # Timer bei JEDEM manuellen Eingriff neu starten
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_04_wz_manual_scene_timer
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_04_wz_manual_scene_timer
+              # Only set state if not already manual
+              # State nur setzen wenn nicht bereits manual
+              - condition: template
+                value_template: "{{ state != 'manual' }}"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_scene_time_state
+                data:
+                  option: manual
+
+          # ── FSM hat geschaltet → Flag zuruecksetzen ────────
+          - conditions:
+              - condition: trigger
+                id: light_changed
+              - condition: template
+                value_template: "{{ fsm_did_it }}"
+            sequence:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.lia_04_wz_scene_time_fsm_active
+
+          # ── Override expired → apply current zone ────────────
+          # ── Override abgelaufen → aktuelle Zone anwenden ───
+          - conditions:
+              - condition: trigger
+                id: override_expired
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_scene_time_state
+                data:
+                  option: "{{ expected_zone }}"
+              # Only apply scene if light is on
+              # Nur Szene anwenden wenn Licht an
+              - condition: template
+                value_template: "{{ is_state('light.wohnzimmer_decke', 'on') }}"
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.lia_04_wz_scene_time_fsm_active
+              - action: light.turn_on
+                target:
+                  entity_id: light.wohnzimmer_decke
+                data:
+                  brightness_pct: >-
+                    {% if expected_zone == 'morning' %}60
+                    {% elif expected_zone == 'day' %}100
+                    {% elif expected_zone == 'evening' %}40
+                    {% else %}5{% endif %}
+                  color_temp_kelvin: >-
+                    {% if expected_zone == 'morning' %}3000
+                    {% elif expected_zone == 'day' %}4500
+                    {% elif expected_zone == 'evening' %}2700
+                    {% else %}2200{% endif %}
+
+          # ── MORNING Trigger ────────────────────────────────
+          - conditions:
+              - condition: trigger
+                id: time_morning
+              - condition: template
+                value_template: "{{ state != 'manual' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_scene_time_state
+                data:
+                  option: morning
+              - condition: template
+                value_template: "{{ is_state('light.wohnzimmer_decke', 'on') }}"
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.lia_04_wz_scene_time_fsm_active
+              - action: light.turn_on
+                target:
+                  entity_id: light.wohnzimmer_decke  # DEPLOY
+                data:
+                  brightness_pct: 60   # DEPLOY: morning brightness
+                  color_temp_kelvin: 3000  # DEPLOY: morning color temp
+
+          # ── DAY Trigger ────────────────────────────────────
+          - conditions:
+              - condition: trigger
+                id: time_day
+              - condition: template
+                value_template: "{{ state != 'manual' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_scene_time_state
+                data:
+                  option: day
+              - condition: template
+                value_template: "{{ is_state('light.wohnzimmer_decke', 'on') }}"
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.lia_04_wz_scene_time_fsm_active
+              - action: light.turn_on
+                target:
+                  entity_id: light.wohnzimmer_decke
+                data:
+                  brightness_pct: 100  # DEPLOY: day brightness
+                  color_temp_kelvin: 4500  # DEPLOY: day color temp
+
+          # ── EVENING Trigger ────────────────────────────────
+          - conditions:
+              - condition: trigger
+                id: time_evening
+              - condition: template
+                value_template: "{{ state != 'manual' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_scene_time_state
+                data:
+                  option: evening
+              - condition: template
+                value_template: "{{ is_state('light.wohnzimmer_decke', 'on') }}"
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.lia_04_wz_scene_time_fsm_active
+              - action: light.turn_on
+                target:
+                  entity_id: light.wohnzimmer_decke
+                data:
+                  brightness_pct: 40   # DEPLOY: evening brightness
+                  color_temp_kelvin: 2700  # DEPLOY: evening color temp
+
+          # ── NIGHT Trigger ──────────────────────────────────
+          - conditions:
+              - condition: trigger
+                id: time_night
+              - condition: template
+                value_template: "{{ state != 'manual' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_scene_time_state
+                data:
+                  option: night
+              - condition: template
+                value_template: "{{ is_state('light.wohnzimmer_decke', 'on') }}"
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.lia_04_wz_scene_time_fsm_active
+              - action: light.turn_on
+                target:
+                  entity_id: light.wohnzimmer_decke
+                data:
+                  brightness_pct: 5    # DEPLOY: night brightness
+                  color_temp_kelvin: 2200  # DEPLOY: night color temp

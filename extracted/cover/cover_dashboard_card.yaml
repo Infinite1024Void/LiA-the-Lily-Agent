@@ -1,0 +1,102 @@
+# INFO: LIA Dashboard Card — Beschattung FSM
+# INFO: Domain: cover
+# INFO: Prerequisite: cover_l1_shading_fsm.yaml deployed
+# INFO: Zeigt: FSM State, Position, Sonnenstand, Wind-Status
+
+# INFO: NOTE: Tile Card 'color' does NOT support Jinja2 natively.
+# INFO:   Templates show LOGIC — Claude adapts at deployment.
+# INFO: HINWEIS: Tile Card 'color' unterstuetzt KEIN Jinja2 nativ.
+# INFO:   Templates zeigen LOGIK — Claude passt beim Deployment an.
+
+type: grid
+columns: 1
+square: false
+cards:
+  # ── Title ──────────────────────────────────────────────────────────
+  # ── Titel ──────────────────────────────────────────────────────────
+  - type: markdown
+    content: "## Rollladen / Beschattung"
+
+  # ── FSM State ──────────────────────────────────────────────────────
+  - type: tile
+    entity: input_select.lia_04_wz_cover_state  # DEPLOY: match FSM helper
+    name: "Status"
+    color: >-
+      {% set s = states('input_select.lia_04_wz_cover_state') %}
+      {% if s == 'open' %}green
+      {% elif s == 'shading' %}amber
+      {% elif s == 'closed' %}blue
+      {% elif s == 'night' %}indigo
+      {% elif s == 'wind_protect' %}red
+      {% elif s == 'frost_protect' %}cyan
+      {% else %}grey{% endif %}
+
+  # ── Cover position + entity ────────────────────────────────────────
+  # ── Cover Position + Entity ────────────────────────────────────────
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      - type: tile
+        entity: cover.wohnzimmer_rollladen  # DEPLOY: cover entity
+        name: "Position"
+        # INFO: Zeigt aktuelle Position (0-100%)
+
+      - type: tile
+        entity: input_number.lia_04_wz_shading_position  # DEPLOY
+        name: "Beschattungsposition"
+        icon: mdi:blinds
+
+  # ── Sun position ────────────────────────────────────────────────────
+  # ── Sonnenstand ────────────────────────────────────────────────────
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      - type: tile
+        entity: sun.sun
+        attribute: azimuth
+        name: "Azimut"
+        icon: mdi:compass
+      - type: tile
+        entity: sun.sun
+        attribute: elevation
+        name: "Elevation"
+        icon: mdi:angle-acute
+
+  # ── Sun in window? ─────────────────────────────────────────────────
+  # ── Sonne im Fenster? ─────────────────────────────────────────────
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_select.lia_04_wz_cover_state  # DEPLOY
+        state: shading
+    card:
+      type: markdown
+      content: >-
+        **Beschattung aktiv** — Sonne im Fensterbereich
+
+  # ── Wind status ────────────────────────────────────────────────────
+  # ── Wind-Status ────────────────────────────────────────────────────
+  - type: tile
+    entity: sensor.wind_geschwindigkeit  # DEPLOY: wind sensor
+    name: "Wind"
+    icon: mdi:weather-windy
+    color: >-
+      {% set w = states('sensor.wind_geschwindigkeit') | float(0) %}
+      {% if w > 40 %}red
+      {% elif w > 25 %}orange
+      {% else %}green{% endif %}
+
+  # ── Outdoor temperature ───────────────────────────────────────────
+  # ── Aussentemperatur ───────────────────────────────────────────────
+  - type: tile
+    entity: sensor.aussentemperatur  # DEPLOY: outdoor temp sensor
+    name: "Aussentemperatur"
+    icon: mdi:thermometer
+    color: >-
+      {% set t = states('sensor.aussentemperatur') | float(10) %}
+      {% if t < 2 %}cyan
+      {% elif t < 10 %}blue
+      {% elif t > 30 %}red
+      {% else %}green{% endif %}

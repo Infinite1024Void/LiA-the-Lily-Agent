@@ -1,0 +1,5 @@
+# Helper scaffold — external cover status helper for advanced shading/control patterns
+input_text:
+  rollladen_status_helper:
+    name: Rolladen Status Helper
+    max: 254

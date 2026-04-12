@@ -1,0 +1,45 @@
+# INFO: LIA Muster — Daemmerungslicht
+# INFO: Domain: licht
+# INFO: Level: L0
+# INFO: Community-Equivalent: Activating Lights At Sunset (56k Views)
+# INFO: Pattern: Sun elevation < threshold → lights on, sunrise → lights off
+# INFO: Prerequisite: light entity
+
+automation:
+  - id: lia_01_flur_sunset_light_on    # DEPLOY: lia_XX_RAUM_sunset_light_on
+    alias: "01 Flur — Licht bei Daemmerung AN"  # DEPLOY: room/area name
+    description: "Aussenbeleuchtung oder Flur-Licht bei Sonnenuntergang"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sun.sun
+        attribute: elevation
+        below: -2  # DEPLOY: elevation threshold (-2 = zivile Daemmerung)
+    conditions:
+      # Sunrise guard: prevents false trigger in the morning
+      # Sunrise-Guard: verhindert Morgen-Fehlausloesung
+      - condition: sun
+        after: sunrise
+        after_offset: "01:00:00"
+    actions:
+      - action: light.turn_on
+        target:
+          entity_id: light.flur_decke  # DEPLOY: light entity/group
+        data:
+          brightness_pct: 80  # DEPLOY: brightness
+          # OPTIONAL: color_temp_kelvin: 3000
+
+  - id: lia_01_flur_sunset_light_off    # DEPLOY: lia_XX_RAUM_sunset_light_off
+    alias: "01 Flur — Licht bei Sonnenaufgang AUS"  # DEPLOY: room/area name
+    description: "Licht bei Sonnenaufgang ausschalten"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sun.sun
+        attribute: elevation
+        above: 2  # DEPLOY: elevation threshold for morning off
+    conditions: []
+    actions:
+      - action: light.turn_off
+        target:
+          entity_id: light.flur_decke  # DEPLOY: same light entity

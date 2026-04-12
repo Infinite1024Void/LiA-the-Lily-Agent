@@ -1,0 +1,313 @@
+# INFO: LIA Muster — Schichtplan-Heizung
+# INFO: Domain: heizung / control / schichtplan
+# INFO: Level: Automation (Phase 2.6)
+# INFO: Prerequisite: helper_predictive_leadtime deployed
+#
+# Shift-based heating for 2/3/4-shift workers:
+# Instead of fixed weekly schedule, heating follows the shift pattern.
+# User defines shift types + rotation, system calculates when to heat.
+#
+# Schichtplan-basierte Heizung fuer Schichtarbeiter:
+# Statt fixem Wochenplan folgt die Heizung dem Schichtrhythmus.
+# User definiert Schichttypen + Rotation, System berechnet Heizzeiten.
+#
+# Shift types (examples):
+# - Frueh (early): home 14:00-20:00, wake 4:30
+# - Spaet (late): home 6:00-13:00, wake 11:00
+# - Nacht (night): home 6:00-19:00, wake 18:00
+# - Frei (off): home all day, wake 8:00
+#
+# The shift pattern rotates: e.g. F-F-S-S-N-N-X-X (2-shift weekly)
+# or can be read from Google Calendar.
+
+# ── Input helpers: shift configuration ─────────────────────────────────
+input_select:
+  lia_schicht_heute:
+    name: "Schicht heute"
+    options:
+      - frueh
+      - spaet
+      - nacht
+      - frei
+    icon: mdi:calendar-clock
+
+  lia_schicht_morgen:
+    name: "Schicht morgen"
+    options:
+      - frueh
+      - spaet
+      - nacht
+      - frei
+    icon: mdi:calendar-clock
+
+  lia_schicht_quelle:
+    name: "Schichtplan-Quelle"
+    options:
+      - manuell
+      - pattern
+      - kalender
+    icon: mdi:source-branch
+    # INFO: manuell = User setzt Schicht selbst
+    # pattern = automatische Rotation (input_text.lia_schicht_pattern)
+    # kalender = aus Google Calendar lesen
+
+input_text:
+  lia_schicht_pattern:
+    name: "Schichtplan-Pattern"
+    icon: mdi:replay
+    max: 100
+    # INFO: Rotation pattern, comma-separated.
+    # Example 2-shift: "frueh,frueh,spaet,spaet,frei,frei"
+    # Example 3-shift: "frueh,frueh,spaet,spaet,nacht,nacht,frei,frei,frei"
+    # System cycles through this pattern based on start date.
+
+input_datetime:
+  lia_schicht_pattern_start:
+    name: "Schichtplan-Startdatum"
+    has_date: true
+    has_time: false
+    icon: mdi:calendar-start
+    # INFO: Day 1 of the shift pattern. System calculates
+    # current position in the rotation from this date.
+
+# ── Shift type definitions (heating times per shift) ───────────────────
+# ── Schichttyp-Definitionen (Heizzeiten pro Schicht) ──────────────────
+input_datetime:
+  lia_schicht_frueh_warm_ab:
+    name: "Frühschicht warm ab"
+    has_date: false
+    has_time: true
+    icon: mdi:weather-sunset-up
+    # Default: 4:00 (wake at 4:30, room should be warm)
+
+  lia_schicht_frueh_eco_ab:
+    name: "Frühschicht eco ab"
+    has_date: false
+    has_time: true
+    icon: mdi:weather-night
+    # Default: 5:30 (left for work)
+
+  lia_schicht_frueh_warm2_ab:
+    name: "Frühschicht warm2 ab"
+    has_date: false
+    has_time: true
+    icon: mdi:weather-sunset-down
+    # Default: 13:30 (home from early shift)
+
+  lia_schicht_frueh_eco2_ab:
+    name: "Frühschicht eco2 ab"
+    has_date: false
+    has_time: true
+    icon: mdi:weather-night
+    # Default: 22:00 (bedtime)
+
+  lia_schicht_spaet_warm_ab:
+    name: "Spätschicht warm ab"
+    has_date: false
+    has_time: true
+    # Default: 10:30 (wake at 11:00)
+
+  lia_schicht_spaet_eco_ab:
+    name: "Spätschicht eco ab"
+    has_date: false
+    has_time: true
+    # Default: 13:00 (left for work)
+
+  lia_schicht_nacht_warm_ab:
+    name: "Nachtschicht warm ab"
+    has_date: false
+    has_time: true
+    # Default: 6:00 (home from night shift)
+
+  lia_schicht_nacht_eco_ab:
+    name: "Nachtschicht eco ab"
+    has_date: false
+    has_time: true
+    # Default: 19:00 (left for night shift)
+
+  lia_schicht_frei_warm_ab:
+    name: "Frei warm ab"
+    has_date: false
+    has_time: true
+    # Default: 7:30 (wake at 8:00, day off)
+
+  lia_schicht_frei_eco_ab:
+    name: "Frei eco ab"
+    has_date: false
+    has_time: true
+    # Default: 22:30 (bedtime)
+
+# ── Template sensors ───────────────────────────────────────────────────
+template:
+  - sensor:
+      # Current shift (calculated from pattern + start date)
+      # Aktuelle Schicht (berechnet aus Pattern + Startdatum)
+      - name: "Schicht berechnet"
+        unique_id: lia_shift_calculated
+        icon: mdi:calendar-clock
+        state: >-
+          {% set quelle = states('input_select.lia_schicht_quelle') %}
+          {% if quelle == 'manuell' %}
+            {{ states('input_select.lia_schicht_heute') }}
+          {% elif quelle == 'pattern' %}
+            {% set pattern_str = states('input_text.lia_schicht_pattern') | default('frei', true) %}
+            {% set pattern = pattern_str.split(',') | map('trim') | list %}
+            {% set start = states('input_datetime.lia_schicht_pattern_start') %}
+            {% if start not in ['unknown', 'unavailable', ''] and pattern | length > 0 %}
+              {% set days_since = (now().date() - as_datetime(start).date()).days %}
+              {% set idx = days_since % (pattern | length) %}
+              {{ pattern[idx] }}
+            {% else %}frei{% endif %}
+          {% else %}
+            {{ states('input_select.lia_schicht_heute') }}
+          {% endif %}
+
+      # Next warm time (when should rooms be warm?)
+      # Naechste Warmzeit (wann sollen Raeume warm sein?)
+      - name: "Schicht naechste Warmzeit"
+        unique_id: lia_shift_next_warm
+        icon: mdi:clock-start
+        device_class: timestamp
+        state: >-
+          {% set schicht = states('sensor.schicht_berechnet') %}
+          {% set prefix = 'lia_schicht_' + schicht + '_warm' %}
+          {% set warm_time = states('input_datetime.' + prefix + '_ab') %}
+          {% if warm_time not in ['unknown', 'unavailable', ''] %}
+            {% set t = today_at(warm_time) %}
+            {% if t > now() %}
+              {{ t.isoformat() }}
+            {% else %}
+              {# Check for second warm period today (e.g. frueh has warm2) #}
+              {% set warm2_time = states('input_datetime.' + prefix + '2_ab') %}
+              {% if warm2_time not in ['unknown', 'unavailable', ''] %}
+                {% set t2 = today_at(warm2_time) %}
+                {% if t2 > now() %}{{ t2.isoformat() }}
+                {% else %}
+                  {# All today's warm times passed → use tomorrow's first warm time #}
+                  {% set morgen = states('input_select.lia_schicht_morgen') %}
+                  {% set m_prefix = 'lia_schicht_' + morgen + '_warm' %}
+                  {% set m_warm = states('input_datetime.' + m_prefix + '_ab') %}
+                  {% if m_warm not in ['unknown', 'unavailable', ''] %}
+                    {{ (today_at(m_warm) + timedelta(days=1)).isoformat() }}
+                  {% else %}unknown{% endif %}
+                {% endif %}
+              {% else %}
+                {# No second warm period → use tomorrow's shift #}
+                {% set morgen = states('input_select.lia_schicht_morgen') %}
+                {% set m_prefix = 'lia_schicht_' + morgen + '_warm' %}
+                {% set m_warm = states('input_datetime.' + m_prefix + '_ab') %}
+                {% if m_warm not in ['unknown', 'unavailable', ''] %}
+                  {{ (today_at(m_warm) + timedelta(days=1)).isoformat() }}
+                {% else %}unknown{% endif %}
+              {% endif %}
+            {% endif %}
+          {% else %}unknown{% endif %}
+
+      # Shift-aware preheat start (next warm time - lead time)
+      # Schicht-bewusster Aufheiz-Start (Warmzeit - Vorlaufzeit)
+      - name: "Schicht Heizung starten um"
+        unique_id: lia_shift_preheat_start
+        icon: mdi:radiator-off
+        device_class: timestamp
+        state: >-
+          {% set next_warm = states('sensor.schicht_naechste_warmzeit') %}
+          {% set lead_min = states('sensor.wohnzimmer_vorlaufzeit_praediktiv') | float(0) %}
+          {# DEPLOY: use max lead time across all rooms #}
+          {% if next_warm not in ['unknown', 'unavailable'] and lead_min >= 0 %}
+            {{ (as_datetime(next_warm) - timedelta(minutes=lead_min)) | as_local }}
+          {% else %}unknown{% endif %}
+
+# ── Automations ────────────────────────────────────────────────────────
+automation:
+  # Pattern rotation: update tomorrow's shift at midnight
+  # Pattern-Rotation: morgen-Schicht um Mitternacht aktualisieren
+  - alias: "LIA Schichtplan Rotation"
+    id: lia_shift_rotation
+    trigger:
+      - platform: time
+        at: "00:00:00"
+    condition:
+      - condition: state
+        entity_id: input_select.lia_schicht_quelle
+        state: "pattern"
+    action:
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.lia_schicht_heute
+        data:
+          option: "{{ states('sensor.schicht_berechnet') }}"
+      # Calculate tomorrow's shift
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.lia_schicht_morgen
+        data:
+          option: >-
+            {% set pattern_str = states('input_text.lia_schicht_pattern') | default('frei', true) %}
+            {% set pattern = pattern_str.split(',') | map('trim') | list %}
+            {% set start = states('input_datetime.lia_schicht_pattern_start') %}
+            {% if start not in ['unknown', 'unavailable', ''] and pattern | length > 0 %}
+              {% set days_since = (now().date() - as_datetime(start).date()).days + 1 %}
+              {% set idx = days_since % (pattern | length) %}
+              {{ pattern[idx] }}
+            {% else %}frei{% endif %}
+
+  # Preheat trigger: start heating before warm time
+  # Aufheiz-Trigger: Heizung vor Warmzeit starten
+  - alias: "LIA Schicht Aufheizen"
+    id: lia_shift_preheat
+    trigger:
+      - platform: template
+        value_template: >-
+          {% set start = states('sensor.schicht_heizung_starten_um') %}
+          {% if start not in ['unknown', 'unavailable'] %}
+            {{ now() >= as_datetime(start) }}
+          {% else %}false{% endif %}
+    condition:
+      # Not in vacation mode
+      - condition: state
+        entity_id: input_boolean.lia_vacation_mode
+        state: "off"
+    action:
+      # DEPLOY: set all rooms to comfort temperature
+      - action: climate.set_temperature
+        target:
+          entity_id:
+            - climate.wohnzimmer  # DEPLOY
+        data:
+          temperature: >-
+            {{ states('input_number.lia_wohnzimmer_temp_comfort') | float(21) }}
+            {# DEPLOY: comfort temp per room #}
+      - action: notify.persistent_notification
+        data:
+          title: "🌡️ Schicht-Heizung"
+          message: >-
+            {{ states('sensor.schicht_berechnet') | capitalize }}-Schicht:
+            Heizung startet. Warm um {{ states('sensor.schicht_naechste_warmzeit') }}.
+
+  # ECO trigger: switch to eco when leaving for shift
+  # ECO-Trigger: auf Eco umschalten wenn zur Schicht gehend
+  - alias: "LIA Schicht ECO"
+    id: lia_shift_eco
+    trigger:
+      - platform: template
+        value_template: >-
+          {% set schicht = states('sensor.schicht_berechnet') %}
+          {% set prefix = 'lia_schicht_' + schicht + '_eco' %}
+          {% set eco_time = states('input_datetime.' + prefix + '_ab') %}
+          {% if eco_time not in ['unknown', 'unavailable', ''] %}
+            {{ now() >= today_at(eco_time) and now() < today_at(eco_time) + timedelta(minutes=2) }}
+          {% else %}false{% endif %}
+    condition:
+      - condition: state
+        entity_id: input_boolean.lia_vacation_mode
+        state: "off"
+    action:
+      # DEPLOY: set all rooms to eco temperature
+      - action: climate.set_temperature
+        target:
+          entity_id:
+            - climate.wohnzimmer  # DEPLOY
+        data:
+          temperature: >-
+            {{ states('input_number.lia_wohnzimmer_temp_eco') | float(17) }}
+            {# DEPLOY: eco temp per room #}

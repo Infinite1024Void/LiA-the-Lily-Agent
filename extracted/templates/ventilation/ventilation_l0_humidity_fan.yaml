@@ -1,0 +1,89 @@
+# L0 — Badlüfter nach Feuchtigkeitsspitze (Derivative-basiert)
+# lily-agent · CLAUDE_VENTILATION.md UC-3
+# Quelle: Blacky's Bathroom Humidity Blueprint, HA Community, paul53 HomeMatic-Forum
+#
+# Platzhalter:
+#   <humidity_sensor>      — sensor.bad_humidity
+#   <derivative_sensor>    — sensor.bad_humidity_derivative (MUSS existieren!)
+#   <fan_entity>           — fan.bad_luefter ODER switch.bad_luefter
+#   <derivative_on>        — Anstiegs-Schwelle %/min (typisch: 0.5–1.0)
+#   <derivative_off>       — Abfall-Schwelle %/min (typisch: -0.3)
+#   <humidity_max>         — Absolute Obergrenze (typisch: 75)
+#   <humidity_target>      — Ziel-Feuchte zum Abschalten (typisch: 60)
+#   <max_runtime>          — Max. Laufzeit Minuten (typisch: 60)
+#
+# Voraussetzung: Derivative-Helper muss vorher angelegt werden:
+#
+#   sensor:
+#     - platform: derivative
+#       source: <humidity_sensor>
+#       name: "Bad Feuchte Derivative"
+#       round: 2
+#       unit_time: min
+#       time_window: "00:05:00"
+#
+# Hinweise:
+#   - Derivative erkennt den ANSTIEG — besser als absolute Schwelle
+#   - Waschmaschinen-Dampf im Bad: derivative_on höher setzen
+#   - max_runtime verhindert Dauerlauf bei defektem Sensor
+#   - not_from: [unavailable, unknown] an allen Triggern
+
+# --- AN: Feuchte steigt schnell ---
+
+- alias: "Bad Luefter AN (Feuchte steigt)"
+  description: "Startet Luefter wenn Feuchtigkeit schnell ansteigt"
+  mode: single
+  trigger:
+    - trigger: numeric_state
+      entity_id: <derivative_sensor>
+      above: <derivative_on>
+      not_from:
+        - unavailable
+        - unknown
+      id: derivative_spike
+    - trigger: numeric_state
+      entity_id: <humidity_sensor>
+      above: <humidity_max>
+      not_from:
+        - unavailable
+        - unknown
+      id: absolute_max
+  condition:
+    - condition: state
+      entity_id: <fan_entity>
+      state: "off"
+  action:
+    # ⚠️ WARNUNG: Lüfter schaltet sich physisch an.
+    - action: homeassistant.turn_on
+      target:
+        entity_id: <fan_entity>
+
+# --- AUS: Feuchte sinkt oder Ziel erreicht ---
+
+- alias: "Bad Luefter AUS (Feuchte sinkt)"
+  description: "Stoppt Luefter wenn Feuchtigkeit unter Zielwert oder Max-Laufzeit"
+  mode: single
+  trigger:
+    - trigger: numeric_state
+      entity_id: <humidity_sensor>
+      below: <humidity_target>
+      for: "00:03:00"
+      not_from:
+        - unavailable
+        - unknown
+      id: target_reached
+    - trigger: state
+      entity_id: <fan_entity>
+      to: "on"
+      for:
+        minutes: <max_runtime>
+      id: max_runtime
+  condition:
+    - condition: state
+      entity_id: <fan_entity>
+      state: "on"
+  action:
+    # ⚠️ WARNUNG: Lüfter schaltet sich physisch aus.
+    - action: homeassistant.turn_off
+      target:
+        entity_id: <fan_entity>

@@ -1,0 +1,56 @@
+# INFO: LIA Muster — Garagentor/Tor-Steuerung
+# INFO: Domain: cover
+# INFO: Level: L0
+# INFO: Community-Equivalent: Automatic Gate Control (23k Views)
+# INFO: Pattern: Person arrives → open gate, auto-close after delay
+# INFO: Prerequisite: cover entity (garage), person/device_tracker
+
+automation:
+  - id: lia_garage_auto_open
+    alias: "Garage — Auto-Oeffnen bei Ankunft"
+    description: "Oeffnet Garagentor wenn Person nach Hause kommt"
+    mode: single
+    triggers:
+      - trigger: zone
+        entity_id: person.andy  # DEPLOY: person entity
+        zone: zone.home
+        event: enter
+    conditions:
+      # Only when gate is closed
+      # Nur wenn Tor geschlossen
+      - condition: state
+        entity_id: cover.garage  # DEPLOY: cover entity
+        state: "closed"
+      # OPTIONAL: Only at certain times
+      # OPTIONAL: Nur zu bestimmten Zeiten
+      # - condition: time
+      #   after: "06:00:00"
+      #   before: "23:00:00"
+    actions:
+      - action: cover.open_cover
+        target:
+          entity_id: cover.garage  # DEPLOY
+
+  - id: lia_garage_auto_close
+    alias: "Garage — Auto-Schliessen"
+    description: "Schliesst Garagentor X Minuten nach Oeffnung"
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: cover.garage  # DEPLOY
+        to: "open"
+        not_from:
+          - unavailable
+          - unknown
+        for:
+          minutes: 10  # DEPLOY: auto-close delay
+    conditions: []
+    actions:
+      - action: cover.close_cover
+        target:
+          entity_id: cover.garage  # DEPLOY
+      - action: persistent_notification.create
+        data:
+          title: "🏠 Garage geschlossen"
+          message: "Automatisch nach 10 Minuten"
+          notification_id: lia_garage

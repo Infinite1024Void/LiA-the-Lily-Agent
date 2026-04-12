@@ -1,0 +1,86 @@
+# INFO: LIA Dashboard Card — Haus-Modus + Anwesenheit
+# INFO: Domain: anwesenheit
+# INFO: Prerequisite: anwesenheit_l1_house_mode_fsm.yaml deployed
+# INFO: Zeigt: House Mode, Personen-Status, Modus-Toggles, Occupancy
+
+# INFO: NOTE: Tile Card 'color' does NOT support Jinja2 natively.
+# INFO:   Templates show LOGIC — Claude adapts at deployment.
+# INFO: HINWEIS: Tile Card 'color' unterstuetzt KEIN Jinja2 nativ.
+# INFO:   Templates zeigen LOGIK — Claude passt beim Deployment an.
+
+type: grid
+columns: 1
+square: false
+cards:
+  # ── Title ──────────────────────────────────────────────────────────
+  # ── Titel ──────────────────────────────────────────────────────────
+  - type: markdown
+    content: "## Haus-Modus & Anwesenheit"
+
+  # ── House Mode ─────────────────────────────────────────────────────
+  - type: tile
+    entity: input_select.lia_house_mode  # DEPLOY
+    name: "Haus-Modus"
+    icon: mdi:home-account
+    color: >-
+      {% set s = states('input_select.lia_house_mode') %}
+      {% if s == 'home' %}green
+      {% elif s == 'away' %}grey
+      {% elif s == 'sleep' %}indigo
+      {% elif s == 'vacation' %}amber
+      {% elif s == 'guest' %}blue
+      {% else %}disabled{% endif %}
+
+  # ── Persons ────────────────────────────────────────────────────────
+  # ── Personen ───────────────────────────────────────────────────────
+  - type: markdown
+    content: "### Personen"
+
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      # DEPLOY: Alle person entities hier auflisten
+      - type: tile
+        entity: person.andy  # DEPLOY: person entity
+        name: "Andy"
+        icon: mdi:account
+        color: >-
+          {% if is_state('person.andy', 'home') %}green
+          {% else %}grey{% endif %}
+      # DEPLOY: Add more person tiles here (copy the tile above, change entity)
+      # DEPLOY: Weitere Personen-Tiles hier ergaenzen (Tile oben kopieren, Entity aendern)
+
+  # ── Occupancy summary ─────────────────────────────────────────────
+  # ── Occupancy-Zusammenfassung ──────────────────────────────────────
+  - type: markdown
+    content: >-
+      **Personen zu Hause:**
+      {{ states.person | selectattr('state', 'eq', 'home') | map(attribute='name') | join(', ') | default('Niemand', true) }}
+
+  # ── Mode toggles ──────────────────────────────────────────────────
+  # ── Modus-Toggles ─────────────────────────────────────────────────
+  - type: markdown
+    content: "### Modus-Schalter"
+
+  - type: grid
+    columns: 3
+    square: false
+    cards:
+      - type: tile
+        entity: input_boolean.lia_sleep_mode  # DEPLOY
+        name: "Schlafmodus"
+        icon: mdi:sleep
+        color: indigo  # DEPLOY: tile color
+
+      - type: tile
+        entity: input_boolean.lia_guest_mode  # DEPLOY
+        name: "Gaestemodus"
+        icon: mdi:account-group
+        color: blue  # DEPLOY: tile color
+
+      - type: tile
+        entity: input_boolean.lia_vacation_mode  # DEPLOY
+        name: "Urlaub"
+        icon: mdi:airplane
+        color: amber  # DEPLOY: tile color

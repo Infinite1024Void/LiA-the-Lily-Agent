@@ -1,0 +1,122 @@
+# INFO: LIA Dashboard Card — Lueftung / Taupunkt
+# INFO: Domain: lueftung
+# INFO: Prerequisite: lueftung_l0_basement_dewpoint.yaml deployed
+# INFO: Prerequisite: helper_template_absolute_humidity.yaml deployed
+# INFO: Zeigt: Taupunkt innen/aussen, Luefter-Status, Komfortzone
+
+type: grid
+columns: 1
+square: false
+cards:
+  # ── Title ──────────────────────────────────────────────────────────
+  # ── Titel ──────────────────────────────────────────────────────────
+  - type: markdown
+    content: "## Lueftung & Raumklima"
+
+  # ── Ventilation recommendation ─────────────────────────────────────
+  # ── Lueftungsempfehlung ────────────────────────────────────────────
+  - type: tile
+    entity: binary_sensor.keller_lueftung_sinnvoll  # DEPLOY: match helper
+    name: "Lueftung sinnvoll?"
+    icon: mdi:window-open-variant
+    color: >-
+      {% if is_state('binary_sensor.keller_lueftung_sinnvoll', 'on') %}green
+      {% else %}grey{% endif %}
+
+  # ── Fan status ─────────────────────────────────────────────────────
+  # ── Luefter-Status ─────────────────────────────────────────────────
+  - type: tile
+    entity: switch.keller_luefter  # DEPLOY: fan/switch entity
+    name: "Luefter"
+    icon: mdi:fan
+    color: >-
+      {% if is_state('switch.keller_luefter', 'on') %}green
+      {% else %}grey{% endif %}
+
+  # ── Absolute humidity: Indoor vs. outdoor ──────────────────────────
+  # ── Absolute Feuchte: Innen vs. Aussen ─────────────────────────────
+  - type: markdown
+    content: "### Absolute Feuchte (g/m3)"
+
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      - type: tile
+        entity: sensor.keller_absolute_feuchte  # DEPLOY: indoor AH sensor
+        name: "Innen"
+        icon: mdi:water-percent
+        color: >-
+          {% set ah = states('sensor.keller_absolute_feuchte') | float(0) %}
+          {% if ah > 12 %}red
+          {% elif ah > 9 %}orange
+          {% else %}green{% endif %}
+
+      - type: tile
+        entity: sensor.aussen_absolute_feuchte  # DEPLOY: outdoor AH sensor
+        name: "Aussen"
+        icon: mdi:water-percent
+        color: >-
+          {% set ah = states('sensor.aussen_absolute_feuchte') | float(0) %}
+          {% if ah > 12 %}red
+          {% elif ah > 9 %}orange
+          {% else %}green{% endif %}
+
+  # ── Temperature + relative humidity ────────────────────────────────
+  # ── Temperatur + relative Feuchte ──────────────────────────────────
+  - type: markdown
+    content: "### Temperatur & Feuchte"
+
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      - type: tile
+        entity: sensor.keller_temperatur  # DEPLOY: indoor temp sensor
+        name: "Temp Innen"
+        icon: mdi:thermometer
+        color: >-
+          {% set t = states('sensor.keller_temperatur') | float(15) %}
+          {% if t < 10 %}blue
+          {% elif t > 25 %}red
+          {% else %}green{% endif %}
+
+      - type: tile
+        entity: sensor.aussen_temperatur  # DEPLOY: outdoor temp sensor
+        name: "Temp Aussen"
+        icon: mdi:thermometer
+        color: >-
+          {% set t = states('sensor.aussen_temperatur') | float(10) %}
+          {% if t < 3 %}cyan
+          {% elif t > 30 %}red
+          {% else %}green{% endif %}
+
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      - type: tile
+        entity: sensor.keller_feuchtigkeit  # DEPLOY: indoor humidity sensor (%)
+        name: "rF Innen"
+        icon: mdi:water-percent
+      - type: tile
+        entity: sensor.aussen_feuchtigkeit  # DEPLOY: outdoor humidity sensor (%)
+        name: "rF Aussen"
+        icon: mdi:water-percent
+
+  # ── Comfort zone assessment ────────────────────────────────────────
+  # ── Komfortzone-Bewertung ──────────────────────────────────────────
+  - type: markdown
+    content: >-
+      {% set t = states('sensor.keller_temperatur') | float(15) %}
+      {% set rh = states('sensor.keller_feuchtigkeit') | float(50) %}
+      {% set ah_in = states('sensor.keller_absolute_feuchte') | float(8) %}
+      {% set ah_out = states('sensor.aussen_absolute_feuchte') | float(8) %}
+      ### Bewertung
+      {% if rh > 65 %}**Zu feucht!** Lueften empfohlen (wenn Bedingungen stimmen).
+      {% elif rh < 35 %}**Zu trocken.** Lueftung reduzieren.
+      {% elif rh >= 40 and rh <= 60 and t >= 15 and t <= 22 %}**Komfortzone** — alles im gruenen Bereich.
+      {% else %}**Akzeptabel** — Werte im normalen Bereich.{% endif %}
+
+      AH-Differenz: {{ (ah_in - ah_out) | round(1) }} g/m3
+      {% if ah_out < ah_in %}(Lueften wuerde helfen){% else %}(Lueften nicht sinnvoll){% endif %}

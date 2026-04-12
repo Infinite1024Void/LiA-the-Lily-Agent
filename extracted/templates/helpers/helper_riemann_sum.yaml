@@ -1,0 +1,30 @@
+# Helper — Riemann-Summe (W → kWh Umrechnung)
+# lily-agent · CLAUDE_ENERGY.md
+#
+# Wandelt Power-Sensoren (W) in Energy-Sensoren (kWh) um.
+# PFLICHT für das HA Energy Dashboard wenn nur Leistung geliefert wird.
+#
+# Platzhalter:
+#   <power_sensor>     — sensor.wechselrichter_power (Watt)
+#   <n>             — "Wechselrichter Energie"
+#   <unique_id>        — wechselrichter_energy_kwh
+#   <method>           — left (Standard) oder trapezoidal (genauer)
+#
+# Hinweise:
+#   - Energy Dashboard braucht: state_class: total_increasing + device_class: energy
+#   - round: 3 für kWh (3 Dezimalstellen)
+#   - trapezoidal ist genauer bei seltenen Updates (>30s Intervall)
+#   - Sensor muss nach HA-Restart weiterzählen (total_increasing)
+#
+# Anti-Pattern AP-E10: Power-Sensor direkt im Energy Dashboard
+#   → Dashboard zeigt W statt kWh, Statistiken sind kaputt
+#   → Fix: Diesen Riemann-Sum-Helper dazwischenschalten
+
+sensor:
+  - platform: integration
+    source: <power_sensor>
+    name: "<n>"
+    unique_id: <unique_id>
+    unit_prefix: k
+    round: 3
+    method: <method>

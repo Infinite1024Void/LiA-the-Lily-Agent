@@ -1,0 +1,313 @@
+# fsm_l2_motion_light.yaml
+# FSM L2 — Bewegungslicht (Keller, Garage, Abstellraum)
+# Kein Startup-Recovery — für Bereiche wo Neustart-Robustheit nicht kritisch ist
+#
+# ANPASSEN:
+#   XX    → Raumkürzel (01, 02, 04 ...)
+#   RAUM  → Raumname (Flur, Kueche ...)
+#   <sensor_entity>     → deine Bewegungsmelder-Entity
+#   <light_entity>      → deine Licht-Entity
+#   active_grace_sec    → Sensor-Totzeit + 60s (HmIP-SPI 4min: 300, Zigbee Hue: 45)
+#   cooldown_sec        → Ausschaltverzögerung nach letzter Bewegung (z.B. 120)
+#
+# FSM Engineering Standard for HA OS v0.9.2 — FIL-Level: L2
+# Kernmuster: trigger.id + choose: Übergangstabelle (KB Abschnitt G.1)
+# smarthomelily | GNU GPL v3
+
+# ── Helpers ──────────────────────────────────────────────────────
+# In /config/packages/XX_raumname_fsm.yaml einfügen
+
+input_select:
+  fsm_XX_RAUM_motion_state:
+    options: [OFF, ACTIVE, COOLDOWN, MANUAL_ON, MANUAL_OFF]
+    # KEIN initial: — State-Restore aus .storage/ (AP-10)
+
+timer:
+  fsm_XX_RAUM_active_grace: {}   # Puffer für Sensor-Totzeit
+  fsm_XX_RAUM_cooldown: {}       # Ausschaltverzögerung
+  fsm_XX_RAUM_manual_off: {}     # Optional: Auto-Rückkehr aus MANUAL_OFF
+
+input_boolean:
+  fsm_XX_RAUM_action_in_progress:      # Technisches Flag — kein FSM-Zustand (K-D06)
+    name: "XX RAUM Action in Progress"
+
+# ── Automation ───────────────────────────────────────────────────
+
+automation:
+  alias: "XX_RAUM_FSM_MotionLight"
+  description: "L2 FSM — Bewegungslicht RAUM (v0.9.2)"
+  mode: queued
+  max: 10
+
+  # ── Übergangstabelle: Trigger-Achse (Event) ──────────────────
+  # trigger.id = Event-Name (Spalte der Übergangstabelle)
+  # Alle state-Trigger mit not_from: [unavailable, unknown] (AP-03)
+  triggers:
+    - trigger: state
+      entity_id: binary_sensor.<sensor_entity>
+      to: "on"
+      not_from: [unavailable, unknown]
+      id: motion_on
+
+    - trigger: state
+      entity_id: binary_sensor.<sensor_entity>
+      to: "off"
+      not_from: [unavailable, unknown]
+      id: motion_off
+
+    - trigger: state
+      entity_id: timer.fsm_XX_RAUM_active_grace
+      from: active       # PFLICHT — verhindert Phantom-Trigger bei cancel (AP-TI)
+      to: idle          # timer.finished → state: idle (kein event_data → K-10 vermieden)
+      id: grace_expired
+
+    - trigger: state
+      entity_id: timer.fsm_XX_RAUM_cooldown
+      from: active       # PFLICHT (AP-TI)
+      to: idle
+      id: cd_expired
+
+    # Manuelle Erkennung via Light-State-Change (Methode 2 — Flag-Fallback, K-D06)
+    - trigger: state
+      entity_id: light.<light_entity>
+      to: "on"
+      not_from: [unavailable, unknown]
+      id: light_on
+
+    - trigger: state
+      entity_id: light.<light_entity>
+      to: "off"
+      not_from: [unavailable, unknown]
+      id: light_off
+
+  actions:
+    # Aktuellen FSM-Zustand für Übergangstabelle lesen
+    - variables:
+        fsm: "{{ states('input_select.fsm_XX_RAUM_motion_state') }}"
+        active_grace_sec: 300   # Anpassen: max(MSA, RZ) + 60s aus CCU3 / Sensor-Datenblatt
+        cooldown_sec: 120       # Anpassen: Ausschaltverzögerung in Sekunden
+
+    # ── choose: = Übergangstabelle (Zustand × Event → Aktion) ──
+    - choose:
+
+        # ── Zeile: OFF ─────────────────────────────────────────
+        # OFF + motion_on → ACTIVE (Licht an, Grace-Timer starten)
+        - conditions:
+            - condition: trigger
+              id: motion_on
+            - condition: state
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+              state: "OFF"
+          sequence:
+            - action: input_select.select_option
+              target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+              data: { option: ACTIVE }
+            - action: input_boolean.turn_on          # Flag: Automation schaltet
+              target: { entity_id: input_boolean.fsm_XX_RAUM_action_in_progress }
+            - action: timer.cancel
+              target: { entity_id: timer.fsm_XX_RAUM_active_grace }
+            - action: timer.start
+              target: { entity_id: timer.fsm_XX_RAUM_active_grace }
+              data: { duration: "{{ active_grace_sec }}" }
+            - condition: not
+              conditions:
+                - condition: state
+                  entity_id: light.<light_entity>
+                  state: "on"
+            - action: light.turn_on
+              target: { entity_id: light.<light_entity> }
+
+        # OFF + motion_off → ignore (kein Zustandswechsel)
+        # OFF + grace_expired → ignore
+        # OFF + cd_expired → ignore
+        # OFF + light_on → MANUAL_ON (manuell eingeschaltet, Flag=off)
+        - conditions:
+            - condition: trigger
+              id: light_on
+            - condition: state
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+              state: "OFF"
+            - condition: state
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+              state: "off"
+          sequence:
+            - action: input_select.select_option
+              target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+              data: { option: MANUAL_ON }
+
+        # ── Zeile: ACTIVE ───────────────────────────────────────
+        # ACTIVE + motion_on → reset Grace-Timer (kein Zustandswechsel)
+        - conditions:
+            - condition: trigger
+              id: motion_on
+            - condition: state
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+              state: ACTIVE
+          sequence:
+            - action: timer.cancel
+              target: { entity_id: timer.fsm_XX_RAUM_active_grace }
+            - action: timer.start
+              target: { entity_id: timer.fsm_XX_RAUM_active_grace }
+              data: { duration: "{{ active_grace_sec }}" }
+
+        # ACTIVE + grace_expired → COOLDOWN (Cooldown-Timer starten)
+        # AP-15: timer.cancel erzeugt phantom idle-Event — Sensor-Check verhindert false COOLDOWN
+        - conditions:
+            - condition: trigger
+              id: grace_expired
+            - condition: state
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+              state: ACTIVE
+            - condition: state
+              entity_id: binary_sensor.<sensor_entity>
+              state: "off"
+          sequence:
+            - action: input_select.select_option
+              target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+              data: { option: COOLDOWN }
+            - action: timer.cancel
+              target: { entity_id: timer.fsm_XX_RAUM_cooldown }
+            - action: timer.start
+              target: { entity_id: timer.fsm_XX_RAUM_cooldown }
+              data: { duration: "{{ cooldown_sec }}" }
+
+        # ACTIVE + light_off (manuell, Flag=off) → MANUAL_OFF
+        - conditions:
+            - condition: trigger
+              id: light_off
+            - condition: state
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+              state: ACTIVE
+            - condition: state
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+              state: "off"
+          sequence:
+            - action: input_select.select_option
+              target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+              data: { option: MANUAL_OFF }
+            - action: timer.cancel
+              target:
+                entity_id:
+                  - timer.fsm_XX_RAUM_active_grace
+                  - timer.fsm_XX_RAUM_cooldown
+
+        # ── Zeile: COOLDOWN ─────────────────────────────────────
+        # COOLDOWN + motion_on → ACTIVE (Bewegung wieder erkannt)
+        - conditions:
+            - condition: trigger
+              id: motion_on
+            - condition: state
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+              state: COOLDOWN
+          sequence:
+            - action: input_select.select_option
+              target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+              data: { option: ACTIVE }
+            - action: timer.cancel
+              target:
+                entity_id:
+                  - timer.fsm_XX_RAUM_cooldown
+                  - timer.fsm_XX_RAUM_active_grace
+            - action: timer.start
+              target: { entity_id: timer.fsm_XX_RAUM_active_grace }
+              data: { duration: "{{ active_grace_sec }}" }
+
+        # COOLDOWN + cd_expired → OFF (Licht aus — Idempotenz-Check)
+        - conditions:
+            - condition: trigger
+              id: cd_expired
+            - condition: state
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+              state: COOLDOWN
+          sequence:
+            - action: input_select.select_option
+              target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+              data: { option: "OFF" }
+            - condition: state           # BP-1: Idempotenz — nur schalten wenn nötig
+              entity_id: light.<light_entity>
+              state: "on"
+            - action: light.turn_off
+              target: { entity_id: light.<light_entity> }
+
+        # COOLDOWN + light_off (manuell) → MANUAL_OFF
+        - conditions:
+            - condition: trigger
+              id: light_off
+            - condition: state
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+              state: COOLDOWN
+            - condition: state
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+              state: "off"
+          sequence:
+            - action: input_select.select_option
+              target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+              data: { option: MANUAL_OFF }
+            - action: timer.cancel
+              target:
+                entity_id:
+                  - timer.fsm_XX_RAUM_active_grace
+                  - timer.fsm_XX_RAUM_cooldown
+
+        # ── Zeile: MANUAL_ON ────────────────────────────────────
+        # MANUAL_ON + light_off (manuell) → MANUAL_OFF oder OFF
+        - conditions:
+            - condition: trigger
+              id: light_off
+            - condition: state
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+              state: MANUAL_ON
+            - condition: state
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+              state: "off"
+          sequence:
+            - action: input_select.select_option
+              target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+              data: { option: "OFF" }
+
+        # ── Zeile: MANUAL_OFF ───────────────────────────────────
+        # MANUAL_OFF + light_on (manuell) → MANUAL_ON
+        - conditions:
+            - condition: trigger
+              id: light_on
+            - condition: state
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+              state: MANUAL_OFF
+            - condition: state
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+              state: "off"
+          sequence:
+            - action: input_select.select_option
+              target: { entity_id: input_select.fsm_XX_RAUM_motion_state }
+              data: { option: MANUAL_ON }
+
+        # ── Flag-Reset: nach jeder Light-State-Change durch Automation ───
+        # Flag=on + light_on/off → Flag zurücksetzen (Methode 2 — K-D06)
+        - conditions:
+            - condition: trigger
+              id: light_on
+            - condition: state
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+              state: "on"
+          sequence:
+            - action: input_boolean.turn_off
+              target: { entity_id: input_boolean.fsm_XX_RAUM_action_in_progress }
+
+        - conditions:
+            - condition: trigger
+              id: light_off
+            - condition: state
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+              state: "on"
+          sequence:
+            - action: input_boolean.turn_off
+              target: { entity_id: input_boolean.fsm_XX_RAUM_action_in_progress }
+
+# ── Übergangstabelle (Dokumentation) ─────────────────────────────
+# | Zustand \ Event | motion_on   | grace_expired | cd_expired | light_on  | light_off  |
+# |-----------------|-------------|---------------|------------|-----------|------------|
+# | OFF             | → ACTIVE    | ignore        | ignore     | → MAN_ON  | ignore     |
+# | ACTIVE          | reset_Grace | → COOLDOWN    | ignore     | ignore    | → MAN_OFF  |
+# | COOLDOWN        | → ACTIVE    | ignore        | → OFF      | ignore    | → MAN_OFF  |
+# | MANUAL_ON       | ignore      | ignore        | ignore     | ignore    | → OFF      |
+# | MANUAL_OFF      | ignore      | ignore        | ignore     | → MAN_ON  | ignore     |

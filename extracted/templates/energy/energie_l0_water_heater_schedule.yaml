@@ -1,0 +1,177 @@
+# INFO: LIA Muster — Warmwasser-Speicher Scheduler
+# INFO: Domain: energie
+# INFO: Level: L0 (stateless)
+# INFO: Community-Equivalent: "Water heater scheduling" (Common WP/PV use case)
+# INFO: Pattern: Warmwasser-Bereitung zu optimalen Zeiten (PV-Ueberschuss ODER Niedrigtarif)
+# INFO: Prerequisite: switch/water_heater entity, Optional: PV sensor, Tarif sensor
+#
+# 3 modes:
+#   1. Schedule: Fixed times (e.g. 06:00 and 17:00)
+#   2. PV excess: Heating element on when sufficient solar
+#   3. Smart: Combination of PV + low tariff
+# 3 Modi:
+#   1. Zeitgesteuert: Feste Zeiten (z.B. 06:00 und 17:00)
+#   2. PV-Ueberschuss: Heizstab an wenn genuegend Solar
+#   3. Smart: Kombination aus PV + Niedrigtarif
+#
+# IMPORTANT for heat pumps:
+#   - Switch HP hot water via SG-Ready (not directly!)
+#   - COP for hot water (55°C) significantly worse than heating (35°C)
+#   - Once daily is enough for 200L tank (Legionella at >60°C)
+# WICHTIG fuer Waermepumpen:
+#   - WP-Warmwasser ueber SG-Ready schalten (nicht direkt!)
+#   - COP bei Warmwasser (55°C) deutlich schlechter als Heizung (35°C)
+#   - 1x taeglich reicht fuer 200L Speicher (Legionellen bei >60°C)
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_select:
+  lia_water_heater_mode:
+    name: "Warmwasser Modus"
+    options:
+      - "off"
+      - schedule
+      - solar
+      - smart
+    # Kein initial: — AP-10
+
+input_datetime:
+  lia_water_heater_morning:
+    name: "Warmwasser Morgens"
+    has_date: false
+    has_time: true
+
+  lia_water_heater_evening:
+    name: "Warmwasser Abends"
+    has_date: false
+    has_time: true
+
+input_boolean:
+  lia_water_heater_ran_today:
+    name: "Warmwasser heute bereitet"
+    icon: mdi:water-boiler
+
+timer:
+  lia_water_heater_max_runtime:
+    name: "Warmwasser Max-Laufzeit"
+    duration: "02:00:00"  # DEPLOY: max runtime (AP-01: Timer statt delay)
+    restore: true
+
+# ── Automations ──────────────────────────────────────────────────────
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  # ═══════ Schedule: morning ═══════
+  # ═══════ Zeitgesteuert: Morgens ═══════
+  - id: lia_water_heater_morning
+    alias: "Warmwasser — Morgens"
+    description: "Warmwasser-Bereitung zur eingestellten Morgenzeit"
+    mode: single
+    triggers:
+      - trigger: time
+        at: input_datetime.lia_water_heater_morning
+    conditions:
+      - condition: state
+        entity_id: input_select.lia_water_heater_mode
+        state: "schedule"
+    actions:
+      - action: switch.turn_on
+        target:
+          entity_id: switch.warmwasser_heizstab  # DEPLOY: water heater switch
+      # AP-01: Timer statt delay > 60s
+      - action: timer.cancel
+        target:
+          entity_id: timer.lia_water_heater_max_runtime
+      - action: timer.start
+        target:
+          entity_id: timer.lia_water_heater_max_runtime
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.lia_water_heater_ran_today
+
+  # ═══════ Max runtime timer expired → heating element off ═══════
+  # ═══════ Max-Laufzeit Timer abgelaufen → Heizstab aus ═══════
+  - id: lia_water_heater_max_runtime_off
+    alias: "Warmwasser — Max-Laufzeit erreicht"
+    description: "Heizstab aus wenn Max-Runtime Timer ablaeuft"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: timer.lia_water_heater_max_runtime
+        from: active
+        to: idle
+    conditions:
+      - condition: state
+        entity_id: switch.warmwasser_heizstab  # DEPLOY
+        state: "on"
+    actions:
+      - action: switch.turn_off
+        target:
+          entity_id: switch.warmwasser_heizstab  # DEPLOY
+
+  # ═══════ PV excess: heating element with solar ═══════
+  # ═══════ PV-Ueberschuss: Heizstab bei Solar ═══════
+  - id: lia_water_heater_solar
+    alias: "Warmwasser — PV-Ueberschuss"
+    description: "Warmwasser bereiten bei genuegend PV-Ueberschuss"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.grid_power  # DEPLOY: grid power (negativ = Export)
+        below: -1500  # DEPLOY: min excess for water heater (typ. 1.5-3 kW)
+        for:
+          minutes: 5  # DEPLOY: stabilization
+    conditions:
+      - condition: or
+        conditions:
+          - condition: state
+            entity_id: input_select.lia_water_heater_mode
+            state: "solar"
+          - condition: state
+            entity_id: input_select.lia_water_heater_mode
+            state: "smart"
+      # Has not run today yet (once is enough)
+      # Heute noch nicht gelaufen (einmal reicht)
+      - condition: state
+        entity_id: input_boolean.lia_water_heater_ran_today
+        state: "off"
+    actions:
+      - action: switch.turn_on
+        target:
+          entity_id: switch.warmwasser_heizstab  # DEPLOY
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.lia_water_heater_ran_today
+
+  # ═══════ PV excess gone: heating element off ═══════
+  # ═══════ PV-Ueberschuss weg: Heizstab aus ═══════
+  - id: lia_water_heater_solar_off
+    alias: "Warmwasser — PV-Ueberschuss Ende"
+    description: "Heizstab aus wenn PV-Ueberschuss endet"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.grid_power  # DEPLOY
+        above: -500  # DEPLOY: stop threshold (lower than start)
+        for:
+          minutes: 10  # DEPLOY: longer delay for off
+    conditions:
+      - condition: state
+        entity_id: switch.warmwasser_heizstab  # DEPLOY
+        state: "on"
+    actions:
+      - action: switch.turn_off
+        target:
+          entity_id: switch.warmwasser_heizstab  # DEPLOY
+
+  # ═══════ Daily reset ═══════
+  # ═══════ Tages-Reset ═══════
+  - id: lia_water_heater_daily_reset
+    alias: "Warmwasser — Tages-Reset"
+    mode: single
+    triggers:
+      - trigger: time
+        at: "00:00:00"
+    conditions: []
+    actions:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.lia_water_heater_ran_today

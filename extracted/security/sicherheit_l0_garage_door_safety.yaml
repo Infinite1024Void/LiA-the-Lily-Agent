@@ -1,0 +1,190 @@
+# INFO: LIA Muster — Garagentor-Sicherheit
+# INFO: Domain: sicherheit
+# INFO: Level: L0 (stateless)
+# INFO: Community-Equivalent: "Close garage if left open" (Top 15 Blueprint)
+# INFO: Pattern: Garagentor offen > X min → Warnung, Optional: automatisch schliessen
+# INFO: Prerequisite: cover.garage ODER binary_sensor.garage_door
+#
+# 3-tier safety:
+#   1. 10min open → notification (forgotten?)
+#   2. 30min open → urgent warning
+#   3. Optional: 60min open → auto-close (only when enabled!)
+# 3-Stufen-Sicherheit:
+#   1. 10min offen → Notification (Vergessen?)
+#   2. 30min offen → dringende Warnung
+#   3. Optional: 60min offen → automatisch schliessen (nur wenn aktiviert!)
+#
+# IMPORTANT: Auto-close is COMMENTED OUT by default.
+# Safety risk: person/car could be in the way.
+# User must explicitly enable.
+# WICHTIG: Automatisches Schliessen ist AUSKOMMENTIERT per Default.
+# Sicherheitsrisiko: Person/Auto koennte im Weg sein.
+# User muss bewusst aktivieren.
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_boolean:
+  lia_garage_auto_close:
+    name: "Garagentor automatisch schliessen"
+    icon: mdi:garage-alert
+    # Default: OFF (Safety first)
+
+# ── Automations ──────────────────────────────────────────────────────
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  # ═══════ Tier 1: 10min open → reminder ═══════
+  # ═══════ Stufe 1: 10min offen → Hinweis ═══════
+  - id: lia_garage_open_reminder
+    alias: "Garage — Offen-Erinnerung (10min)"
+    description: "Hinweis wenn Garagentor laenger als 10min offen"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: cover.garage  # DEPLOY: garage door entity
+        to: "open"
+        for:
+          minutes: 10  # DEPLOY: first reminder delay
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "Garagentor offen"
+          message: "Das Garagentor ist seit 10 Minuten offen. Vergessen?"
+          data:
+            actions:
+              - action: CLOSE_GARAGE
+                title: "Tor schliessen"
+              - action: IGNORE_GARAGE
+                title: "Ignorieren"
+
+  # ═══════ Tier 2: 30min open → urgent warning ═══════
+  # ═══════ Stufe 2: 30min offen → dringende Warnung ═══════
+  - id: lia_garage_open_urgent
+    alias: "Garage — Dringende Warnung (30min)"
+    description: "Dringende Warnung wenn Garagentor 30min offen"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: cover.garage  # DEPLOY: garage door entity
+        to: "open"
+        for:
+          minutes: 30  # DEPLOY: urgent warning delay
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - action: persistent_notification.create
+        data:
+          title: "⚠️ Garagentor seit 30min offen!"
+          message: "Das Garagentor ist seit 30 Minuten offen. Bitte pruefen!"
+          notification_id: lia_garage_open_urgent
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "⚠️ Garagentor 30min offen!"
+          message: "Bitte pruefen — Garagentor ist seit 30 Minuten offen."
+          data:
+            priority: high
+            ttl: 0
+            actions:
+              - action: CLOSE_GARAGE
+                title: "Jetzt schliessen"
+
+  # ═══════ Actionable notification response ═══════
+  # ═══════ Actionable Notification Response ═══════
+  - id: lia_garage_close_action
+    alias: "Garage — Tor schliessen (Notification Button)"
+    description: "Tor schliessen wenn User auf Notification-Button drueckt"
+    mode: single
+    triggers:
+      - trigger: event
+        event_type: mobile_app_notification_action
+        event_data:
+          action: CLOSE_GARAGE
+    conditions: []
+    actions:
+      - action: cover.close_cover
+        target:
+          entity_id: cover.garage  # DEPLOY: garage door entity
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: lia_garage_open_urgent
+
+  # ═══════ Tier 3: Auto-close (ONLY when enabled) ═══════
+  # OPTIONAL: Commented out by default — user must explicitly enable
+  # ═══════ Stufe 3: Auto-Close (NUR wenn aktiviert) ═══════
+  # OPTIONAL: Auskommentiert per Default — User muss bewusst aktivieren
+  # - id: lia_garage_auto_close
+  #   alias: "Garage — Automatisch schliessen (60min)"
+  #   description: "Tor automatisch schliessen nach 60min (NUR wenn aktiviert)"
+  #   mode: single
+  #   triggers:
+  #     - trigger: state
+  #       entity_id: cover.garage  # DEPLOY
+  #       to: "open"
+  #       for:
+  #         minutes: 60
+  #       not_from: [unavailable, unknown]
+  #   conditions:
+  #     - condition: state
+  #       entity_id: input_boolean.lia_garage_auto_close
+  #       state: "on"
+  #   actions:
+  #     - action: cover.close_cover
+  #       target:
+  #         entity_id: cover.garage  # DEPLOY
+  #     - action: notify.mobile_app_andy  # DEPLOY
+  #       data:
+  #         title: "Garagentor automatisch geschlossen"
+  #         message: "War 60min offen — wurde automatisch geschlossen."
+
+  # ═══════ Open at night → immediate warning ═══════
+  # ═══════ Nachts offen → sofortige Warnung ═══════
+  - id: lia_garage_open_night
+    alias: "Garage — Nachts offen Warnung"
+    description: "Sofortige Warnung wenn Garagentor nachts (23-06) offen"
+    mode: single
+    triggers:
+      - trigger: time
+        at: "23:00:00"  # DEPLOY: night check time
+    conditions:
+      - condition: state
+        entity_id: cover.garage  # DEPLOY: garage door entity
+        state: "open"
+    actions:
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "🚨 Garagentor nachts offen!"
+          message: "Es ist 23 Uhr und das Garagentor ist noch offen!"
+          data:
+            push:
+              sound:
+                name: default
+                critical: 1
+                volume: 0.8
+            priority: high
+            ttl: 0
+            actions:
+              - action: CLOSE_GARAGE
+                title: "Jetzt schliessen"
+
+  # ═══════ Gate closed → clean up notifications ═══════
+  # ═══════ Tor geschlossen → Notifications aufräumen ═══════
+  - id: lia_garage_closed_cleanup
+    alias: "Garage — Geschlossen (Cleanup)"
+    description: "Notifications entfernen wenn Tor geschlossen"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: cover.garage  # DEPLOY: garage door entity
+        to: "closed"
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: lia_garage_open_urgent

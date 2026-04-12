@@ -1,0 +1,96 @@
+# INFO: LIA Dashboard Card — Heizkoerper FSM
+# INFO: Domain: heizung
+# INFO: Prerequisite: heizung_l1_radiator_fsm.yaml deployed
+# INFO: Zeigt: FSM State, Soll/Ist-Temp, Fenster-Status, Boost-Timer
+
+type: grid
+columns: 1
+square: false
+cards:
+  # ── Title ───────────────────────────────────────────────────────────
+  # ── Titel ──────────────────────────────────────────────────────────
+
+  - type: markdown
+    content: "## Heizung"
+
+  # ── FSM State ──────────────────────────────────────────────────────
+  - type: tile
+    entity: input_select.lia_05_bad_heating_state  # DEPLOY: match FSM helper
+    name: "Status"
+    color: >-
+      {% set s = states('input_select.lia_05_bad_heating_state') %}
+      {% if s == 'comfort' %}green
+      {% elif s == 'eco' %}blue
+      {% elif s == 'boost' %}red
+      {% elif s == 'frost_protect' %}cyan
+      {% elif s == 'window_open' %}orange
+      {% elif s == 'away' %}grey
+      {% else %}disabled{% endif %}
+
+  # ── Target/Actual Temperature ────────────────────────────────────
+  # ── Soll/Ist Temperatur ───────────────────────────────────────────
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      - type: tile
+        entity: sensor.bad_temperatur  # DEPLOY: actual room temperature sensor
+        name: "Ist"
+        icon: mdi:thermometer
+        color: >-
+          {% set t = states('sensor.bad_temperatur') | float(0) %}
+          {% if t < 18 %}blue
+          {% elif t < 22 %}green
+          {% else %}red{% endif %}
+
+      - type: tile
+        entity: climate.bad_heizung  # DEPLOY: climate entity
+        name: "Soll"
+        icon: mdi:thermometer-chevron-up
+        # INFO: Shows the configured target temperature
+        # INFO: Zeigt die eingestellte Zieltemperatur
+
+  # ── Comfort/ECO Setpoints ────────────────────────────────────────
+  # ── Komfort/ECO Sollwerte ──────────────────────────────────────────
+  - type: grid
+    columns: 2
+    square: false
+    cards:
+      - type: tile
+        entity: input_number.lia_05_bad_temp_comfort  # DEPLOY
+        name: "Komfort"
+        icon: mdi:sofa
+      - type: tile
+        entity: input_number.lia_05_bad_temp_eco  # DEPLOY
+        name: "ECO"
+        icon: mdi:leaf
+
+  # ── Window Status ──────────────────────────────────────────────────
+  # ── Fenster-Status ─────────────────────────────────────────────────
+  - type: tile
+    entity: binary_sensor.bad_fenster  # DEPLOY: window sensor
+    name: "Fenster"
+    icon: mdi:window-open-variant
+    color: >-
+      {% if is_state('binary_sensor.bad_fenster', 'on') %}red
+      {% else %}green{% endif %}
+
+  # ── Boost Timer (only visible when active) ─────────────────────────
+  # ── Boost-Timer (nur sichtbar wenn aktiv) ──────────────────────────
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_select.lia_05_bad_heating_state  # DEPLOY
+        state: boost
+    card:
+      type: tile
+      entity: timer.lia_05_bad_boost_timer  # DEPLOY: match timer
+      name: "Boost Timer"
+      icon: mdi:fire
+
+  # ── Boost-Button ───────────────────────────────────────────────────
+  - type: tile
+    entity: input_boolean.lia_05_bad_boost_trigger  # DEPLOY
+    name: "Boost"
+    icon: mdi:fire
+    color: red

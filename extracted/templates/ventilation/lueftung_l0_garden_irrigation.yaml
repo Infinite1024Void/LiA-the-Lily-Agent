@@ -1,0 +1,213 @@
+# INFO: LIA Muster — Gartenbewässerung nach Bodenfeuchte
+# INFO: Domain: lueftung (Bewässerung = Feuchte-Management)
+# INFO: Level: L0 (stateless)
+# INFO: Pattern: Bodenfeuchte niedrig + kein Regen + Zeitfenster → Ventil auf fuer X min
+# INFO: Prerequisite: sensor.moisture (Boden), switch (Ventil)
+# INFO: Optional: binary_sensor.rain oder weather entity
+#
+# Safety features:
+# Sicherheitsmerkmale:
+# - Max runtime via timer (prevents continuous irrigation)
+# - Max-Laufzeit per Timer (verhindert Dauerbewässerung)
+# - Time window: only morning or evening (less evaporation)
+# - Zeitfenster: nur morgens oder abends (weniger Verdunstung)
+# - Rain detection: no watering during rain
+# - Regen-Erkennung: kein Gießen bei Regen
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_number:
+  lia_garten_moisture_threshold:
+    name: "Garten Feuchte-Schwelle"
+    min: 10
+    max: 80
+    step: 5
+    # Kein initial: — AP-10
+    unit_of_measurement: "%"
+
+  lia_garten_watering_minutes:
+    name: "Garten Bewässerungsdauer"
+    min: 5
+    max: 60
+    step: 5
+    # Kein initial: — AP-10
+    unit_of_measurement: "min"
+
+timer:
+  lia_garten_watering_timer:
+    name: "Garten Bewässerungs-Timer"
+    duration: "00:30:00"  # DEPLOY: max watering time (safety cutoff)
+    restore: true
+
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  # ═══════ Bewässerung starten ═══════
+  - id: lia_garten_watering_start
+    alias: "Garten — Bewässerung starten"
+    description: "Bewässerung bei niedriger Bodenfeuchte im erlaubten Zeitfenster"
+    mode: single
+    triggers:
+      # Time window based: check regularly
+      # Zeitfenster-basiert: pruefe regelmässig
+      - trigger: time_pattern
+        minutes: "/15"  # DEPLOY: check interval (every 15 min)
+    conditions:
+      # Time window: morning or evening
+      # Zeitfenster: morgens oder abends
+      - condition: or
+        conditions:
+          - condition: time
+            after: "06:00:00"   # DEPLOY: morning window start
+            before: "09:00:00"  # DEPLOY: morning window end
+          - condition: time
+            after: "19:00:00"  # DEPLOY: evening window start
+            before: "22:00:00"  # DEPLOY: evening window end
+      # Soil moisture below threshold
+      # Bodenfeuchte unter Schwelle
+      - condition: template
+        value_template: >-
+          {{ states('sensor.garten_bodenfeuchte') | float(100)
+             < states('input_number.lia_garten_moisture_threshold') | float(40) }}
+        # DEPLOY: soil moisture sensor
+      # No rain
+      # Kein Regen
+      # OPTIONAL: weather entity Alternative (condition darunter)
+      - condition: state
+        entity_id: binary_sensor.regen  # DEPLOY: rain sensor (or remove + use weather)
+        state: "off"
+      # OPTIONAL: Weather-Alternative (statt binary_sensor.regen)
+      # - condition: template
+      #   value_template: >-
+      #     {{ state_attr('weather.home', 'forecast')[0].condition
+      #        not in ['rainy', 'pouring', 'lightning-rainy'] }}
+      # Valve not already on
+      # Ventil nicht schon an
+      - condition: state
+        entity_id: switch.garten_ventil  # DEPLOY: irrigation valve switch
+        state: "off"
+    actions:
+      # Start timer (safety limit)
+      # Timer starten (Sicherheits-Limit)
+      - action: timer.cancel
+        target:
+          entity_id: timer.lia_garten_watering_timer
+      - action: timer.start
+        target:
+          entity_id: timer.lia_garten_watering_timer
+        data:
+          duration: >-
+            {{ (states('input_number.lia_garten_watering_minutes') | int(30) * 60) }}
+          # DEPLOY: duration from input_number (in seconds for timer)
+      # Open valve
+      # Ventil oeffnen
+      - action: switch.turn_on
+        target:
+          entity_id: switch.garten_ventil  # DEPLOY: irrigation valve switch
+      # OPTIONAL: Notification
+      # - action: notify.mobile_app_andy  # DEPLOY
+      #   data:
+      #     title: "Garten Bewässerung"
+      #     message: >-
+      #       Gestartet — Bodenfeuchte {{ states('sensor.garten_bodenfeuchte') }}%
+      #       (Schwelle: {{ states('input_number.lia_garten_moisture_threshold') }}%)
+
+  # ═══════ Bewässerung stoppen: Timer abgelaufen ═══════
+  - id: lia_garten_watering_stop_timer
+    alias: "Garten — Bewässerung Timer-Stopp"
+    description: "Ventil schliessen wenn Timer abgelaufen"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: timer.lia_garten_watering_timer
+        from: active
+        to: idle
+    conditions: []
+    actions:
+      - action: switch.turn_off
+        target:
+          entity_id: switch.garten_ventil  # DEPLOY: irrigation valve switch
+
+  # ═══════ Bewässerung stoppen: Regen erkannt ═══════
+  - id: lia_garten_watering_stop_rain
+    alias: "Garten — Regen-Stopp"
+    description: "Ventil schliessen wenn Regen beginnt"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.regen  # DEPLOY: rain sensor
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      - condition: state
+        entity_id: switch.garten_ventil  # DEPLOY: valve switch
+        state: "on"
+    actions:
+      - action: timer.cancel
+        target:
+          entity_id: timer.lia_garten_watering_timer
+      - action: switch.turn_off
+        target:
+          entity_id: switch.garten_ventil  # DEPLOY: irrigation valve switch
+
+  # ═══════ Sicherheit: Max-Laufzeit (HA-Restart-safe) ═══════
+  - id: lia_garten_watering_max_runtime
+    alias: "Garten — Max-Laufzeit Sicherheit"
+    description: "Sicherheitsabschaltung nach 60min Dauerbetrieb"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: switch.garten_ventil  # DEPLOY: valve switch
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+        for:
+          minutes: 60  # DEPLOY: absolute max runtime (safety net)
+        id: max_runtime
+      - trigger: event
+        event_type: homeassistant_started
+        id: ha_restart
+    conditions: []
+    actions:
+      - choose:
+          - conditions:
+              - condition: trigger
+                id: max_runtime
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_garten_watering_timer
+              - action: switch.turn_off
+                target:
+                  entity_id: switch.garten_ventil  # DEPLOY
+              - action: persistent_notification.create
+                data:
+                  title: "Garten Bewässerung"
+                  message: "Sicherheitsabschaltung nach 60min Dauerbetrieb"
+                  notification_id: lia_garden_max_runtime
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+              - condition: state
+                entity_id: switch.garten_ventil  # DEPLOY
+                state: "on"
+              - condition: template
+                value_template: >-
+                  {% set valve = states.switch.garten_ventil %}
+                  {% if valve and valve.last_changed %}
+                    {{ (as_timestamp(now()) - as_timestamp(valve.last_changed)) > 3600 }}
+                  {% else %}false{% endif %}
+                  {# DEPLOY: match valve entity, 3600 = 60min in Sekunden #}
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_garten_watering_timer
+              - action: switch.turn_off
+                target:
+                  entity_id: switch.garten_ventil  # DEPLOY
+              - action: persistent_notification.create
+                data:
+                  title: "Garten Bewässerung"
+                  message: "Sicherheitsabschaltung nach HA-Restart (Ventil lief > 60min)"
+                  notification_id: lia_garden_max_runtime

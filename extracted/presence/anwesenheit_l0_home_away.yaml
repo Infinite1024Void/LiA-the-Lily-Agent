@@ -1,0 +1,114 @@
+# INFO: LIA Muster — Haus leer/besetzt Erkennung
+# INFO: Domain: anwesenheit
+# INFO: Level: L0
+# INFO: Community-Equivalent: Home/Away Detection (diverse, 100k+ Views gesamt)
+# INFO: Pattern: Alle Personen weg → away actions, Erste Person kommt → home actions
+# INFO: Prerequisite: person entities (min. 1)
+#
+# Uses HA person entity (combination of GPS, WiFi, BLE).
+# Two automations: "Last one leaves" and "First one arrives".
+# Nutzt HA person-Entity (Kombination aus GPS, WiFi, BLE).
+# Zwei Automationen: "Letzter geht" und "Erster kommt".
+
+automation:
+  - id: lia_haus_leer
+    alias: "Haus — Alle weg (Away)"
+    description: "Aktionen wenn letzter Bewohner das Haus verlaesst"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id:
+          - person.andy     # DEPLOY: alle person entities
+          # - person.partner  # DEPLOY: weitere Personen
+        from: "home"
+        not_from:
+          - unavailable
+          - unknown
+        for:
+          minutes: 5  # DEPLOY: delay (verhindert kurzes Rausgehen)
+    conditions:
+      # Only if NOBODY is home anymore
+      # Nur wenn NIEMAND mehr zu Hause ist
+      - condition: template
+        value_template: >-
+          {{ states.person
+             | selectattr('state', 'eq', 'home')
+             | list | length == 0 }}
+    actions:
+      # ── Heating to Eco ────────────────────────
+      # ── Heizung auf Eco ────────────────────────
+      # DEPLOY: Claude passt an basierend auf lia inventory (climate entities)
+      # - action: climate.set_temperature
+      #   target:
+      #     entity_id: climate.wohnzimmer
+      #   data:
+      #     temperature: 17
+
+      # ── Lights off ────────────────────────────
+      # ── Lichter aus ────────────────────────────
+      - action: light.turn_off
+        target:
+          entity_id: all
+
+      # ── Notification ───────────────────────────
+      - action: persistent_notification.create
+        data:
+          title: "🏠 Haus leer"
+          message: "Alle Bewohner sind weg. Eco-Modus aktiv."
+          notification_id: lia_home_away
+
+      # OPTIONAL: Arm alarm system
+      # OPTIONAL: Alarm scharf schalten
+      # - action: alarm_control_panel.alarm_arm_away
+      #   target:
+      #     entity_id: alarm_control_panel.alarmo
+
+  - id: lia_haus_besetzt
+    alias: "Haus — Jemand kommt (Home)"
+    description: "Aktionen wenn erster Bewohner nach Hause kommt"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id:
+          - person.andy     # DEPLOY: same person entities
+          # - person.partner
+        to: "home"
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      # Only if nobody was home before
+      # Nur wenn vorher NIEMAND zu Hause war
+      - condition: template
+        value_template: >-
+          {{ states.person
+             | selectattr('state', 'eq', 'home')
+             | list | length == 1 }}
+          {# INFO: genau 1 = der Trigger-Ausloeser ist der Erste #}
+    actions:
+      # ── Heating to Comfort ────────────────────
+      # ── Heizung auf Comfort ────────────────────
+      # DEPLOY: climate entities
+      # - action: climate.set_temperature
+      #   target:
+      #     entity_id: climate.wohnzimmer
+      #   data:
+      #     temperature: 21
+
+      # ── Always dismiss notification ────────────
+      # ── Notification immer aufheben ────────────
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: lia_home_away
+
+      # ── Welcome light (when dark) ─────────
+      # ── Willkommenslicht (wenn dunkel) ─────────
+      - condition: numeric_state
+        entity_id: sun.sun
+        attribute: elevation
+        below: 0
+      - action: light.turn_on
+        target:
+          entity_id: light.flur_decke  # DEPLOY: entry light
+        data:
+          brightness_pct: 80

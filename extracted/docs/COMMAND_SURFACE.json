@@ -1,0 +1,312 @@
+{
+  "core": [
+    [
+      "lia help",
+      "Befehlsuebersicht"
+    ],
+    [
+      "lia context",
+      "Session-Ueberblick: Snapshot, Entities, Areas"
+    ],
+    [
+      "lia health",
+      "Schnell-Diagnose: Binary, CLAUDE.md, settings.json, HA-Config"
+    ],
+    [
+      "lia health --diff",
+      "Vorher/Nachher-Vergleich (Snapshot vs Live)"
+    ],
+    [
+      "lia health --deep",
+      "Erweiterter Check: Basis + Audit + Energy + Dashboard + Update-Risiken"
+    ],
+    [
+      "lia inventory [--short|--area|--domain|--search|--json]",
+      "Entity/Device/Area Inventar"
+    ],
+    [
+      "lia query states|state|attr|devices|search|domains",
+      "Entity-Zustandsabfragen"
+    ],
+    [
+      "lia validate <file.yaml> [--json]",
+      "YAML + Entity-Ref Validierung"
+    ],
+    [
+      "lia can-edit <path>",
+      "Policy-Check: ist Pfad beschreibbar?"
+    ],
+    [
+      "lia refcheck <entity_id> [--json]",
+      "Alle Referenzen einer Entity finden"
+    ],
+    [
+      "lia yaml-write patch|set|merge|check",
+      "Kommentar-erhaltende YAML-Aenderungen"
+    ],
+    [
+      "lia token [--today|--month|--all|--sessions|--json]",
+      "Token/Cost Tracker"
+    ],
+    [
+      "lia sensor-lookup <search> [--json|--list|--type]",
+      "Sensor Knowledge Base"
+    ],
+    [
+      "lia update",
+      "GitLab Release-Check + Update"
+    ],
+    [
+      "lia update-check",
+      "Was bricht beim naechsten HA-Update? Syntax + HACS + Deprecations"
+    ],
+    [
+      "lia setup [--guided]",
+      "Interaktiver Ersteinrichtungs-Wizard (TTY)"
+    ],
+    [
+      "lia migrate status|apply",
+      "Struktur-Diff nach Update"
+    ],
+    [
+      "lia learn <text>",
+      "Wissen in system-info.md speichern"
+    ],
+    [
+      "lia kennen system|areas|integrations|gaps",
+      "System-Ueberblick"
+    ]
+  ],
+  "automation": [
+    [
+      "lia audit [--json|--fix|--scope hmip|orphans|live|syntax]",
+      "Regelbasierter Bulk-Audit"
+    ],
+    [
+      "lia review <alias> [--json|--fix|--list|--file]",
+      "2-Layer Review (Rule + Claude)"
+    ],
+    [
+      "lia impact <entity_id> [--json]",
+      "Entity-Auswirkungsanalyse"
+    ],
+    [
+      "lia impact device <id> [--json]",
+      "Device-Impact"
+    ],
+    [
+      "lia impact area <name> [--json]",
+      "Area-Impact"
+    ],
+    [
+      "lia scan --area <name> [--json|--all]",
+      "Raum-Scan: Hardware + Automations-Vorschlaege"
+    ],
+    [
+      "lia energy-check [--json]",
+      "Energy Dashboard Validierung (E-01..E-12)"
+    ],
+    [
+      "lia syntax-upgrade [scan] [--patches|--fix|--json|--include-blueprints]",
+      "YAML-Syntax Modernisierung"
+    ],
+    [
+      "lia diagnose <automation_id> [--json]",
+      "Automation-Diagnose: Trace + Entity-States"
+    ],
+    [
+      "lia hacs-audit [--json|--path]",
+      "HACS-Integrations-Audit"
+    ]
+  ],
+  "ops": [
+    [
+      "lia dashboard check [--json]",
+      "Basis-Dashboard-Check: tote Entities, Duplikate"
+    ],
+    [
+      "lia dashboard check --deep [--json]",
+      "Struktureller Deep-Check D1-D5"
+    ],
+    [
+      "lia dashboard check --deep --dashboard <n>",
+      "Einzelnes Dashboard pruefen"
+    ],
+    [
+      "lia dashboard check --deep --file <path>",
+      "Einzelne Dashboard-Datei pruefen"
+    ]
+  ],
+  "ccu_hmip": [
+    [
+      "lia ccu scan [--backup FILE]",
+      "CCU-Inventar (online oder offline)"
+    ],
+    [
+      "lia ccu program <NAME> --backup FILE",
+      "Programm dekomponieren (nur offline)"
+    ],
+    [
+      "lia ccu orphans --backup FILE",
+      "Migrationsfortschritt (nur offline)"
+    ],
+    [
+      "lia ccu latest",
+      "Letzten Report anzeigen"
+    ],
+    [
+      "lia hmip doctor",
+      "HmIP Integration/Runtime Check"
+    ],
+    [
+      "lia hmip buttons [ADDR]",
+      "HmIP Taster-Onboarding"
+    ],
+    [
+      "lia hmip rf-health",
+      "Funk/Router/Unavailable Check"
+    ],
+    [
+      "lia hmip heating [--schedules]",
+      "Heizungs-/Wochenprogramm-Hinweise (read-only)"
+    ],
+    [
+      "lia hmip card list|resources|room <ENTITY>|overview [--json]",
+      "Lovelace-Card fuer HmIP-Schedule-Automation generieren"
+    ]
+  ],
+  "fsm": [
+    [
+      "lia fsm status",
+      "FSM-Status aller Raeume"
+    ],
+    [
+      "lia fsm gather <raum>",
+      "Raum-Kontext fuer FSM sammeln"
+    ],
+    [
+      "lia fsm list",
+      "Alle FSM-Automations auflisten"
+    ],
+    [
+      "lia fsm scan <file>",
+      "YAML auf FSM-Muster scannen"
+    ],
+    [
+      "lia fsm classify <file>",
+      "FSM-Level bestimmen"
+    ],
+    [
+      "lia fsm validate <file>",
+      "FSM-spezifische Validierung"
+    ],
+    [
+      "lia fsm scaffold --level L2|L3 --room <name>",
+      "FSM-Template generieren"
+    ],
+    [
+      "lia fsm smoke-test --room <name>",
+      "FSM Smoke-Test (interaktiv)"
+    ],
+    [
+      "lia fsm review <file>",
+      "FSM-spezifisches Review"
+    ],
+    [
+      "lia fsm audit --all|--area <name>",
+      "FSM Bulk-Audit"
+    ],
+    [
+      "lia fsm area-model --area <name>",
+      "Area-Modell generieren"
+    ],
+    [
+      "lia fsm kb status|check|diff",
+      "Knowledge Base Status"
+    ]
+  ],
+  "cleanup": [
+    [
+      "lia cleanup scan",
+      "Dateisystem: HACS, Custom Components, www"
+    ],
+    [
+      "lia cleanup registry",
+      "Entity/Device Registry Orphans"
+    ],
+    [
+      "lia cleanup db",
+      "Datenbank-Bereinigungskandidaten"
+    ],
+    [
+      "lia cleanup yaml",
+      "YAML-Referenz-Inkonsistenzen"
+    ],
+    [
+      "lia cleanup subsystems",
+      "Subsystem-Reste"
+    ],
+    [
+      "lia cleanup all",
+      "Aggregierter Scan (read-only)"
+    ],
+    [
+      "lia cleanup apply [--force] [id]",
+      "Bereinigung ausfuehren (TTY, bestaetigungspflichtig)"
+    ],
+    [
+      "lia cleanup trash list|restore|empty",
+      "Trash-Verwaltung"
+    ]
+  ],
+  "memory": [
+    [
+      "lia memory status",
+      "Memory-System Status"
+    ],
+    [
+      "lia memory learn --type <t> --learning <text>",
+      "Wissen speichern"
+    ],
+    [
+      "lia memory search <query>",
+      "Wissen durchsuchen"
+    ],
+    [
+      "lia memory export [--community]",
+      "Memory exportieren"
+    ],
+    [
+      "lia memory import <file>",
+      "Memory importieren"
+    ],
+    [
+      "lia memory delete",
+      "Memory loeschen"
+    ]
+  ],
+  "battery": [
+    [
+      "lia battery status [--json]",
+      "Batterie-Status aller Geraete"
+    ],
+    [
+      "lia battery card [--mushroom|--exclude|--todo]",
+      "Dashboard-Card generieren"
+    ]
+  ],
+  "session": [
+    [
+      "lia bye",
+      "Session beenden (Sync, Activity Log, Telegram)"
+    ],
+    [
+      "lia tschuess",
+      "DE-Alias fuer bye"
+    ],
+    [
+      "lia template learn|list|show|export <name>",
+      "Automationen als wiederverwendbare Vorlagen speichern + teilen (DE: vorlage)"
+    ]
+  ]
+}

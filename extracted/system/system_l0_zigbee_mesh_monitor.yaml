@@ -1,0 +1,162 @@
+# INFO: LIA Muster — Zigbee-Mesh Health Monitor
+# INFO: Domain: system
+# INFO: Level: L0 (stateless)
+# INFO: FSM-Standard: v1.1 (D-13 Zigbee Recovery)
+# INFO: Pattern: Zigbee-Geraete offline → Mesh-Problem erkennen, Fallback aktivieren
+# INFO: Prerequisite: Zigbee-Integration (ZHA oder Z2M)
+#
+# Detects Zigbee mesh problems based on patterns:
+# Erkennt Zigbee-Mesh-Probleme anhand von Mustern:
+#   - Multiple Zigbee devices offline simultaneously → Coordinator/router problem
+#   - Mehrere Zigbee-Geraete gleichzeitig offline → Coordinator/Router-Problem
+#   - Single device offline → Battery or range issue
+#   - Einzelnes Geraet offline → Batterie oder Reichweite
+#   - Device comes back with old state → D-13 Recovery
+#   - Geraet kommt zurueck mit altem State → D-13 Recovery
+#
+# IMPORTANT: Zigbee devices report the STATE FROM THE TIME OF FAILURE after recovery.
+# WICHTIG: Zigbee-Geraete melden nach Recovery den STATE VOM AUSFALL-ZEITPUNKT.
+# Example: Window was open at failure → closed → still reports "open".
+# Beispiel: Fenster war offen bei Ausfall → geschlossen → meldet trotzdem "offen".
+# → Wait 5s after recovery, then use state.
+# → 5s warten nach Recovery, dann erst State verwenden.
+
+# ── Template-Sensoren ────────────────────────────────────────────────
+template:
+  - sensor:
+      - name: "Zigbee Offline Count"
+        unique_id: lia_zigbee_offline_count
+        state: >-
+          {% set zigbee_devices = states
+            | selectattr('entity_id', 'search', 'sensor\\..*_linkquality|sensor\\..*_lqi')
+            | selectattr('state', 'in', ['unavailable', 'unknown'])
+            | list | count %}
+          {{ zigbee_devices }}
+          {# INFO: Zaehlt Zigbee-Geraete via LQI/Linkquality-Entities #}
+          {# DEPLOY: Claude passt Filter an (ZHA vs Z2M naming) #}
+
+  - binary_sensor:
+      - name: "Zigbee Mesh Problem"
+        unique_id: lia_zigbee_mesh_problem
+        device_class: problem
+        state: >-
+          {{ states('sensor.lia_zigbee_offline_count') | int(0) >= 3 }}
+        attributes:
+          offline_count: "{{ states('sensor.lia_zigbee_offline_count') }}"
+
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  # ═══════ Zigbee mesh problem detected ═══════
+  # ═══════ Zigbee Mesh-Problem erkannt ═══════
+  - id: lia_zigbee_mesh_alert
+    alias: "LIA — Zigbee Mesh Problem"
+    description: "Warnung wenn mehrere Zigbee-Geraete gleichzeitig offline"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.lia_zigbee_mesh_problem
+        to: "on"
+        for: "00:05:00"  # 5min warten (vermeidet false positive bei HA-Restart)
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - action: persistent_notification.create
+        data:
+          title: "🔴 Zigbee-Mesh Problem"
+          message: >-
+            {{ states('sensor.lia_zigbee_offline_count') }} Zigbee-Geraete offline.
+
+            Moegliche Ursachen:
+            - Zigbee-Coordinator Neustart/Absturz
+            - Zigbee-Router (Steckdosen, Repeater) ausgefallen
+            - 2.4GHz WiFi-Stoerung
+            - Firmware-Update laeuft
+
+            Massnahmen:
+            1. Einstellungen → Geraete → ZHA/Z2M → Status pruefen
+            2. Coordinator-LED pruefen (blinkt = aktiv)
+            3. Zigbee-Router (Smart Plugs) pruefen — Strom da?
+          notification_id: lia_zigbee_mesh_problem
+      # OPTIONAL: Mobile Push
+      # - action: notify.mobile_app_andy  # DEPLOY
+      #   data:
+      #     title: "Zigbee-Mesh Problem"
+      #     message: "{{ states('sensor.lia_zigbee_offline_count') }} Geraete offline. Coordinator pruefen."
+
+  # ═══════ Zigbee device recovery with state validation (D-13) ═══════
+  # ═══════ Zigbee-Geraet Recovery mit State-Validation (D-13) ═══════
+  - id: lia_zigbee_recovery_validation
+    alias: "LIA — Zigbee Recovery Validation"
+    description: >-
+      Nach Zigbee-Recovery: 5s warten, dann State-Plausibilitaet pruefen.
+      D-13: Geraet kann nach Recovery alten State melden.
+    mode: parallel
+    max: 20
+    triggers:
+      - trigger: state
+        entity_id:
+          - binary_sensor.haustuer
+          - binary_sensor.wohnzimmer_fenster
+          - binary_sensor.bad_fenster
+          - binary_sensor.kueche_fenster
+          # DEPLOY: Claude fuellt alle Zigbee-Kontaktsensoren ein
+        from: unavailable
+        not_from: []  # Explizit: von unavailable triggern
+    conditions: []
+    actions:
+      - variables:
+          entity: "{{ trigger.entity_id }}"
+          friendly_name: "{{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }}"
+          # How long was the device offline?
+          # Wie lange war das Geraet offline?
+          offline_duration_h: >-
+            {% set last_change = trigger.from_state.last_changed %}
+            {{ ((as_timestamp(now()) - as_timestamp(last_change)) / 3600) | round(1) }}
+      # D-13: Wait 5s until device reports current state
+      # D-13: 5s warten bis Geraet aktuellen State meldet
+      - delay:
+          seconds: 5
+      # If device was offline > 24h: Warning that state may be stale
+      # Wenn Geraet > 24h offline war: Warnung dass State veraltet sein koennte
+      - condition: template
+        value_template: "{{ offline_duration_h | float > 24 }}"
+      - action: persistent_notification.create
+        data:
+          title: "⚠️ {{ friendly_name }}: State nach Recovery pruefen"
+          message: >-
+            {{ friendly_name }} war {{ offline_duration_h }}h offline und ist zurueck.
+
+            Aktueller State: {{ states(entity) }}
+
+            ACHTUNG: Zigbee-Geraete melden nach Recovery moeglicherweise
+            den alten State vom Ausfallzeitpunkt (D-13).
+            Bitte manuell pruefen ob der State korrekt ist:
+            - Fenster wirklich {{ 'offen' if is_state(entity, 'on') else 'zu' }}?
+            - Sensor-Wert plausibel?
+          notification_id: "lia_zigbee_recovery_{{ entity | replace('.', '_') }}"
+
+  # ═══════ Mesh Recovery: Everything back online ═══════
+  # ═══════ Mesh Recovery: Alles wieder online ═══════
+  - id: lia_zigbee_mesh_recovered
+    alias: "LIA — Zigbee Mesh Recovery"
+    description: "Entwarnung wenn Mesh wieder stabil"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.lia_zigbee_mesh_problem
+        to: "off"
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: lia_zigbee_mesh_problem
+      - action: persistent_notification.create
+        data:
+          title: "✅ Zigbee-Mesh wiederhergestellt"
+          message: "Alle Zigbee-Geraete wieder online."
+          notification_id: lia_zigbee_mesh_recovered

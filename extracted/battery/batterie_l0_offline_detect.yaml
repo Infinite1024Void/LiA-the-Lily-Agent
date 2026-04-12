@@ -1,0 +1,67 @@
+# INFO: LIA Muster — Geraete-Offline-Erkennung
+# INFO: Domain: batterie/monitoring
+# INFO: Level: L0
+# INFO: Community-Equivalent: Offline Detection Z2M (51k Views)
+# INFO: Pattern: Taeglich alle Entities auf unavailable pruefen → Report
+# INFO: Prerequisite: Keine — Auto-Discovery
+
+automation:
+  - id: lia_offline_daily_check
+    alias: "System — Offline-Geraete Erkennung"
+    description: "Meldet Geraete die laenger als 24h unavailable sind"
+    mode: single
+    triggers:
+      - trigger: time
+        at: "09:00:00"  # DEPLOY: Check-Zeitpunkt
+    conditions: []
+    actions:
+      - variables:
+          # Relevant domains (no update, weather etc.)
+          # Domains die relevant sind (keine update, weather etc.)
+          relevant_domains:
+            - sensor
+            - binary_sensor
+            - light
+            - switch
+            - climate
+            - cover
+            - fan
+          exclude: []  # DEPLOY: entity_ids die ignoriert werden sollen
+          offline_devices: >-
+            {% set ns = namespace(items=[]) %}
+            {% set threshold_h = 24 %}
+            {% for state in states
+               if state.domain in relevant_domains
+               and state.state in ['unavailable', 'unknown']
+               and state.entity_id not in exclude
+               and not state.entity_id.endswith('_update')
+               and 'firmware' not in state.entity_id
+               and (as_timestamp(now()) - as_timestamp(state.last_changed)) > (threshold_h * 3600) %}
+              {% set area = area_name(state.entity_id) | default('?') %}
+              {% set hours = ((as_timestamp(now()) - as_timestamp(state.last_changed)) / 3600) | int %}
+              {% set ns.items = ns.items + [
+                (state.attributes.friendly_name | default(state.entity_id))
+                ~ ' — ' ~ area ~ ' (' ~ hours ~ 'h offline)'
+              ] %}
+            {% endfor %}
+            {{ ns.items | join('\n') }}
+          count: >-
+            {% set ns = namespace(n=0) %}
+            {% set threshold_h = 24 %}
+            {% for state in states
+               if state.domain in relevant_domains
+               and state.state in ['unavailable', 'unknown']
+               and state.entity_id not in exclude
+               and not state.entity_id.endswith('_update')
+               and 'firmware' not in state.entity_id
+               and (as_timestamp(now()) - as_timestamp(state.last_changed)) > (threshold_h * 3600) %}
+              {% set ns.n = ns.n + 1 %}
+            {% endfor %}
+            {{ ns.n }}
+      - condition: template
+        value_template: "{{ count | int > 0 }}"
+      - action: persistent_notification.create
+        data:
+          title: "📡 {{ count }} Geraet{{ 'e' if count | int > 1 }} offline"
+          message: "{{ offline_devices }}"
+          notification_id: lia_offline_devices

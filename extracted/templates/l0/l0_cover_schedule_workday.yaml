@@ -1,0 +1,66 @@
+# l0_cover_schedule_workday.yaml
+# L0 — Rolladen mit Werktag/Wochenende-Unterscheidung
+# Wochenende = spaeter oeffnen (ausschlafen)
+#
+# ANPASSEN:
+#   XX    → Raumkuerzel (02, 03 ...)
+#   RAUM  → Raumname (Schlafzimmer ...)
+#   <cover_entity>      → cover Entity (oder Liste)
+#   open_time_workday   → Oeffnung Werktag (z.B. "06:30:00")
+#   open_time_weekend   → Oeffnung Wochenende (z.B. "08:30:00")
+#   close_time          → Schliessung (z.B. "21:00:00")
+#
+# smarthomelily | GNU GPL v3
+
+# --- AUF Werktag ---
+- id: "l0_XX_RAUM_cover_open_workday"
+  alias: "XX RAUM Rolladen AUF (Werktag)"
+  description: "L0 Split AUF — Werktag frueh oeffnen"
+  mode: single
+  triggers:
+    - trigger: time
+      at: "open_time_workday"
+  conditions:
+    - condition: time
+      weekday:
+        - mon
+        - tue
+        - wed
+        - thu
+        - fri
+  actions:
+    - action: cover.open_cover
+      target:
+        entity_id: <cover_entity>
+
+# --- AUF Wochenende ---
+- id: "l0_XX_RAUM_cover_open_weekend"
+  alias: "XX RAUM Rolladen AUF (Wochenende)"
+  description: "L0 Split AUF — Wochenende spaeter oeffnen"
+  mode: single
+  triggers:
+    - trigger: time
+      at: "open_time_weekend"
+  conditions:
+    - condition: time
+      weekday:
+        - sat
+        - sun
+  actions:
+    - action: cover.open_cover
+      target:
+        entity_id: <cover_entity>
+
+# --- ZU (alle Tage gleich) ---
+- id: "l0_XX_RAUM_cover_close_wd"
+  alias: "XX RAUM Rolladen ZU"
+  description: "L0 Split ZU — abends schliessen"
+  mode: single
+  triggers:
+    - trigger: time
+      at: "close_time"
+  conditions: []
+  actions:
+    - action: cover.close_cover
+      target:
+        entity_id: <cover_entity>

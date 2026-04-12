@@ -1,0 +1,192 @@
+# INFO: LIA Muster — Rollladen-Frostschutz
+# INFO: Domain: cover
+# INFO: Level: L0
+# INFO: Pattern: Aussentemperatur < -5°C → Rollladen auf 5%, Recovery bei > 0°C
+# INFO: Prerequisite: cover entity, Aussentemperatur-Sensor
+# INFO: Community-Equivalent: Cover Frost Protection (wenig verbreitet, aber real-world relevant)
+#
+# Why not fully closed?
+# - Condensation water needs to drain
+# - Slats/seals freeze less with a minimal gap
+# - 5% provides insulation while allowing water to drain
+# Warum nicht komplett zu?
+# - Kondenswasser muss ablaufen koennen
+# - Lamellen/Dichtungen frieren weniger ein bei minimalem Spalt
+# - 5% reicht als Isolierung, laesst aber Wasser durch
+#
+# Recovery only at > 0°C (hysteresis: -5 down, 0 up = 5°C difference)
+# Prevents flapping around freezing point temperatures.
+# Recovery erst bei > 0°C (Hysterese: -5 runter, 0 rauf = 5°C Differenz)
+# Verhindert Flapping bei Temperaturen um den Gefrierpunkt.
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_boolean:
+  lia_cover_frost_protect_aktiv:
+    name: "Rollladen-Frostschutz aktiv"
+    icon: mdi:snowflake-alert
+
+  lia_cover_frost_protect_engaged:
+    name: "Frostschutz aktiv (Status)"
+    icon: mdi:snowflake
+    # INFO: Tracking ob Frostschutz gerade greift — nicht manuell aendern
+
+input_number:
+  lia_cover_frost_saved_position:
+    name: "Gespeicherte Cover-Position vor Frostschutz"
+    icon: mdi:window-shutter-settings
+    min: 0
+    max: 100
+    step: 1
+    mode: box
+    # INFO: Speichert die Position VOR Frostschutz-Aktivierung fuer Recovery
+
+# ── Automation: HA restart → frost check ─────────────────────────────
+# ── Automation: HA-Restart → Frost-Check ─────────────────────────────
+automation:
+  - id: lia_cover_frost_protect_startup
+    alias: "Rollladen — Frostschutz Startup-Check"
+    description: "Nach HA-Restart: Wenn Aussentemperatur < -5°C → Frostschutz aktivieren"
+    mode: single
+    triggers:
+      - trigger: event
+        event_type: homeassistant_started
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_cover_frost_protect_aktiv
+        state: "on"
+      - condition: state
+        entity_id: input_boolean.lia_cover_frost_protect_engaged
+        state: "off"
+    actions:
+      - delay:
+          seconds: 30  # INFO: Sensoren brauchen Zeit zum Initialisieren
+      - if:
+          - condition: numeric_state
+            entity_id: sensor.aussentemperatur  # DEPLOY: outdoor temperature sensor
+            below: -5
+        then:
+          # Save position
+          # Position speichern
+          - action: input_number.set_value
+            target:
+              entity_id: input_number.lia_cover_frost_saved_position
+            data:
+              value: "{{ state_attr('cover.wohnzimmer_rollladen', 'current_position') | float(50) }}"
+          - action: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.lia_cover_frost_protect_engaged
+          - action: cover.set_cover_position
+            target:
+              entity_id:
+                - cover.wohnzimmer_rollladen   # DEPLOY: alle Rollladen
+                - cover.schlafzimmer_rollladen  # DEPLOY
+                - cover.kueche_rollladen        # DEPLOY
+            data:
+              position: 5
+          - action: persistent_notification.create
+            data:
+              title: "❄️ Startup — Frostschutz aktiviert"
+              message: >-
+                HA-Restart: Aussentemperatur {{ states('sensor.aussentemperatur') }}°C —
+                Rollladen auf 5%.
+              notification_id: lia_frost_protect
+
+  # ── Automation: Frost → shutter to 5% ────────────────────────────────
+  # ── Automation: Frost → Rollladen auf 5% ─────────────────────────────
+  - id: lia_cover_frost_protect_engage
+    alias: "Rollladen — Frostschutz aktivieren"
+    description: "Bei Aussentemperatur < -5°C Rollladen auf 5% (Kondenswasser-Spalt)"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.aussentemperatur  # DEPLOY: outdoor temperature sensor
+        below: -5  # DEPLOY: Frost-Schwelle (°C)
+        for:
+          minutes: 10  # INFO: 10 Min sustained, kein kurzer Dip
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_cover_frost_protect_aktiv
+        state: "on"
+      # Only when frost protection is not already active
+      # Nur wenn Frostschutz nicht schon aktiv
+      - condition: state
+        entity_id: input_boolean.lia_cover_frost_protect_engaged
+        state: "off"
+    actions:
+      # Save position BEFORE frost protection
+      # Position speichern VOR Frostschutz
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.lia_cover_frost_saved_position
+        data:
+          # DEPLOY: Erstes Cover als Referenz — oder Durchschnitt berechnen
+          value: "{{ state_attr('cover.wohnzimmer_rollladen', 'current_position') | float(50) }}"
+
+      # Set status
+      # Status setzen
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.lia_cover_frost_protect_engaged
+
+      # Shutter to 5% (= almost closed, small gap)
+      # Rollladen auf 5% (= fast zu, kleiner Spalt)
+      - action: cover.set_cover_position
+        target:
+          entity_id:
+            - cover.wohnzimmer_rollladen   # DEPLOY: alle Rollladen
+            - cover.schlafzimmer_rollladen  # DEPLOY
+            - cover.kueche_rollladen        # DEPLOY
+            # DEPLOY: Claude fuegt alle Rollladen aus lia inventory hinzu
+        data:
+          position: 5  # INFO: 5% = fast zu, Kondenswasser-Spalt bleibt
+
+      - action: persistent_notification.create
+        data:
+          title: "❄️ Frostschutz aktiv"
+          message: >-
+            Aussentemperatur {{ states('sensor.aussentemperatur') }}°C —
+            Rollladen auf 5% (Kondenswasser-Spalt).
+            Automatische Freigabe bei > 0°C.
+          notification_id: lia_frost_protect
+
+  # ── Automation: Recovery → release frost protection ─────────────────
+  # ── Automation: Recovery → Frostschutz aufheben ────────────────────
+  - id: lia_cover_frost_protect_release
+    alias: "Rollladen — Frostschutz aufheben"
+    description: "Aussentemperatur > 0°C → Frostschutz-Modus beenden"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.aussentemperatur  # DEPLOY: outdoor temperature sensor
+        above: 0  # INFO: Hysterese: -5 runter, 0 rauf
+        for:
+          minutes: 15  # INFO: 15 Min sustained, stabiler Anstieg
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_cover_frost_protect_engaged
+        state: "on"
+    actions:
+      # Reset status
+      # Status zuruecksetzen
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.lia_cover_frost_protect_engaged
+
+      # Restore cover to saved position
+      # Cover auf gespeicherte Position zuruecksetzen
+      - action: cover.set_cover_position
+        target:
+          entity_id:
+            - cover.wohnzimmer_rollladen   # DEPLOY: alle Rollladen
+            - cover.schlafzimmer_rollladen  # DEPLOY
+            - cover.kueche_rollladen        # DEPLOY
+        data:
+          position: "{{ states('input_number.lia_cover_frost_saved_position') | int(50) }}"
+
+      - action: persistent_notification.create
+        data:
+          title: "✅ Frostschutz aufgehoben"
+          message: >-
+            Aussentemperatur {{ states('sensor.aussentemperatur') }}°C —
+            Frostschutz beendet. Rollladen auf {{ states('input_number.lia_cover_frost_saved_position') | int(50) }}% zurueckgesetzt.
+          notification_id: lia_frost_protect

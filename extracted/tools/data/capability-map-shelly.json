@@ -1,0 +1,127 @@
+{
+  "platform": "shelly",
+  "version": "auto",
+  "devices": {
+    "shelly_plug_s": {
+      "model": "Shelly Plug S",
+      "manufacturer": "Shelly",
+      "category": "smart_plug",
+      "features": ["switch", "power", "energy", "temperature"],
+      "battery": false,
+      "anti_patterns": ["AP-E04: wird bei WiFi-Reconnect kurz unavailable"]
+    },
+    "shelly_plus_plug_s": {
+      "model": "Shelly Plus Plug S",
+      "manufacturer": "Shelly",
+      "category": "smart_plug",
+      "features": ["switch", "power", "energy", "temperature"],
+      "battery": false,
+      "anti_patterns": ["AP-E04"]
+    },
+    "shelly_plus_1pm": {
+      "model": "Shelly Plus 1PM",
+      "manufacturer": "Shelly",
+      "category": "relay",
+      "features": ["switch", "power", "energy"],
+      "battery": false,
+      "anti_patterns": []
+    },
+    "shelly_plus_2pm": {
+      "model": "Shelly Plus 2PM",
+      "manufacturer": "Shelly",
+      "category": "relay",
+      "features": ["switch", "switch_2", "power", "energy", "cover_mode"],
+      "battery": false,
+      "anti_patterns": []
+    },
+    "shelly_dimmer_2": {
+      "model": "Shelly Dimmer 2",
+      "manufacturer": "Shelly",
+      "category": "dimmer",
+      "features": ["light", "brightness", "power"],
+      "battery": false,
+      "anti_patterns": []
+    },
+    "shelly_rgbw2": {
+      "model": "Shelly RGBW2",
+      "manufacturer": "Shelly",
+      "category": "light",
+      "features": ["light", "rgb", "brightness", "white_channel"],
+      "battery": false,
+      "anti_patterns": []
+    },
+    "shelly_i4": {
+      "model": "Shelly i4",
+      "manufacturer": "Shelly",
+      "category": "input_device",
+      "features": ["event", "button", "4_inputs"],
+      "battery": false,
+      "anti_patterns": []
+    },
+    "shelly_pro_3em": {
+      "model": "Shelly Pro 3EM",
+      "manufacturer": "Shelly",
+      "category": "energy_meter",
+      "features": ["power_3phase", "energy_3phase", "voltage", "current", "frequency"],
+      "battery": false,
+      "anti_patterns": ["AP-E07: Energy-Sensor auf 0 gewrappt bei Neustart"]
+    },
+    "shelly_flood": {
+      "model": "Shelly Flood",
+      "manufacturer": "Shelly",
+      "category": "water_leak",
+      "features": ["water_leak", "temperature", "battery"],
+      "battery": true,
+      "anti_patterns": []
+    },
+    "shelly_motion": {
+      "model": "Shelly Motion",
+      "manufacturer": "Shelly",
+      "category": "motion_sensor",
+      "features": ["motion", "illuminance", "battery"],
+      "battery": true,
+      "deadtime_s": 8,
+      "anti_patterns": []
+    },
+    "shelly_ht": {
+      "model": "Shelly H&T",
+      "manufacturer": "Shelly",
+      "category": "temperature_humidity_sensor",
+      "features": ["temperature", "humidity", "battery"],
+      "battery": true,
+      "anti_patterns": ["Sensor schläft zwischen Updates — unavailable normal"]
+    },
+    "shelly_button1": {
+      "model": "Shelly Button 1",
+      "manufacturer": "Shelly",
+      "category": "input_device",
+      "features": ["button", "single_press", "double_press", "triple_press", "long_press", "battery"],
+      "battery": true,
+      "anti_patterns": []
+    },
+    "shelly_trv": {
+      "model": "Shelly TRV",
+      "manufacturer": "Shelly",
+      "category": "radiator_thermostat",
+      "features": ["climate", "temperature", "valve_position", "battery", "schedule"],
+      "battery": true,
+      "anti_patterns": []
+    },
+    "shelly_blu_door_window": {
+      "model": "Shelly BLU Door/Window",
+      "manufacturer": "Shelly",
+      "category": "window_contact",
+      "features": ["contact", "illuminance", "battery"],
+      "battery": true,
+      "anti_patterns": []
+    }
+  },
+  "room_patterns": {
+    "appliance_monitor": {
+      "requires_any": ["smart_plug"],
+      "suggestion": "Geräte-Fertig-Erkennung (Waschmaschine/Trockner)",
+      "levels": ["L0"],
+      "template": "l0/l0_appliance_finished.yaml"
+    }
+  }
+}

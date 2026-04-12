@@ -1,0 +1,61 @@
+# l0_cover_schedule.yaml
+# L0 — Rolladen AUF/ZU nach Zeit oder Sonne
+# Keine Zustandsverwaltung — reine Zeitsteuerung
+#
+# ANPASSEN:
+#   XX    → Raumkuerzel (02, 03 ...)
+#   RAUM  → Raumname (Wohnzimmer, Schlafzimmer ...)
+#   <cover_entity>    → cover Entity (oder Liste: [cover.a, cover.b])
+#   open_time         → Oeffnungszeit (z.B. "07:00:00")
+#   close_time        → Schliesszeit (z.B. "21:00:00")
+#
+# Typische Aktoren:
+#   Shelly 2.5/Plus 2PM, IKEA FYRTUR/KADRILJ, HmIP-BROLL/FROLL,
+#   Tuya Zigbee Curtain Motor, Aqara Roller Shade Driver E1
+#
+# IKEA FYRTUR/KADRILJ: 90s HW-Blindzeit zwischen Befehlen!
+#   Kein schnelles AUF→Position→ZU moeglich.
+#
+# Varianten: A) Feste Uhrzeit (aktiv)
+#            B) Sun-basiert (auskommentiert)
+# Fuer Sun + Mindestzeit → l0_cover_sun_guarded.yaml verwenden
+# Fuer Werktag/Wochenende → l0_cover_schedule_workday.yaml verwenden
+# smarthomelily | GNU GPL v3
+
+# --- AUF (morgens) ---
+- id: "l0_XX_RAUM_cover_open"
+  alias: "XX RAUM Rolladen AUF"
+  description: "L0 Split AUF — morgens Rolladen oeffnen"
+  mode: single
+  triggers:
+    # Variante A: feste Uhrzeit
+    - trigger: time
+      at: "open_time"
+    # Variante B: Sun (Variante A entfernen)
+    # - trigger: sun
+    #   event: sunrise
+    #   offset: "00:15:00"
+  conditions: []
+  actions:
+    - action: cover.open_cover
+      target:
+        entity_id: <cover_entity>
+
+# --- ZU (abends) ---
+- id: "l0_XX_RAUM_cover_close"
+  alias: "XX RAUM Rolladen ZU"
+  description: "L0 Split ZU — abends Rolladen schliessen"
+  mode: single
+  triggers:
+    # Variante A: feste Uhrzeit
+    - trigger: time
+      at: "close_time"
+    # Variante B: Sun (Variante A entfernen)
+    # - trigger: sun
+    #   event: sunset
+    #   offset: "-00:15:00"
+  conditions: []
+  actions:
+    - action: cover.close_cover
+      target:
+        entity_id: <cover_entity>

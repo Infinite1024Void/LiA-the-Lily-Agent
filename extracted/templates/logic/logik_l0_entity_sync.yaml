@@ -1,0 +1,51 @@
+# INFO: LIA Muster — Entity-Synchronisation (bidirektional)
+# INFO: Domain: logik
+# INFO: Level: L0
+# INFO: Community-Equivalent: Synchronize On/Off (75k Views)
+# INFO: Pattern: Entity A changes → sync Entity B, with loop prevention
+# INFO: Prerequisite: 2+ togglebare Entities
+
+automation:
+  - id: lia_sync_flur_lichter  # DEPLOY: lia_sync_XX_YY
+    alias: "Sync — Flur Lichter"  # DEPLOY
+    description: "Synchronisiert 2 Entities bidirektional (mit Loop-Prevention)"
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id:
+          - light.flur_decke      # DEPLOY: Entity A
+          - light.flur_wandlampe   # DEPLOY: Entity B
+        to:
+          - "on"
+          - "off"
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      # Loop prevention: Only if states are actually different
+      # Loop-Prevention: Nur wenn States tatsaechlich unterschiedlich
+      - condition: template
+        value_template: >-
+          {% set entities = ['light.flur_decke', 'light.flur_wandlampe'] %}
+          {# DEPLOY: gleiche Entity-Liste #}
+          {% set trigger_state = trigger.to_state.state %}
+          {% set other = entities | reject('eq', trigger.entity_id) | list %}
+          {{ other | map('states') | select('ne', trigger_state) | list | length > 0 }}
+      # Loop prevention: Context-ID check (prevents ping-pong)
+      # Loop-Prevention: Context-ID Check (verhindert Ping-Pong)
+      - condition: template
+        value_template: >-
+          {{ trigger.to_state.context.parent_id is none
+             or trigger.to_state.context.user_id is not none }}
+          {# INFO: Wenn die Aenderung von einer Automation kam (parent_id gesetzt, #}
+          {# user_id nicht), ist es ein Echo unserer eigenen Aktion → ignorieren #}
+    actions:
+      - variables:
+          target_state: "{{ trigger.to_state.state }}"
+          others: >-
+            {% set entities = ['light.flur_decke', 'light.flur_wandlampe'] %}
+            {# DEPLOY: gleiche Entity-Liste #}
+            {{ entities | reject('eq', trigger.entity_id) | list }}
+      - action: "homeassistant.turn_{{ target_state }}"
+        target:
+          entity_id: "{{ others }}"

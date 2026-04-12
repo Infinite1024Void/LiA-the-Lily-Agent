@@ -1,0 +1,222 @@
+# INFO: LIA Muster — Button/Remote Bridge (Protokoll-Normalisierer)
+# INFO: Domain: helper
+# INFO: Level: Helper (Cross-Cutting Pattern)
+# INFO: FSM-Standard: v1.1 (AP-31 Button ohne State-Kontext, Abschnitt 4)
+# INFO: Pattern: ZHA/Z2M/HmIP/deCONZ Events → einheitliche Aktionen → FSM-Uebergaenge
+# INFO: Prerequisite: Mindestens ein Taster/Remote
+#
+# Normalizes button events from different protocols to unified actions:
+#   short_press, long_press, double_press, triple_press, hold, hold_release
+#
+# Then: action depends on current FSM state (AP-31).
+# Example: short_press with light ON → OFF. short_press with light OFF → ON.
+#
+# Supported protocols:
+#   ZHA (event: zha_event)
+#   Z2M (state: sensor.xxx_action)
+#   HmIP (event: homematic.keypress)
+#   deCONZ (event: deconz_event)
+# Normalisiert Taster-Events von verschiedenen Protokollen auf einheitliche Aktionen:
+#   short_press, long_press, double_press, triple_press, hold, hold_release
+#
+# Dann: Aktion haengt vom aktuellen FSM-State ab (AP-31).
+# Beispiel: short_press bei Licht AN → AUS. short_press bei Licht AUS → AN.
+#
+# Unterstuetzte Protokolle:
+#   ZHA (event: zha_event)
+#   Z2M (state: sensor.xxx_action)
+#   HmIP (event: homematic.keypress)
+#   deCONZ (event: deconz_event)
+
+# ── Template sensor: normalized button action ───────────────────────
+# ── Template-Sensor: Normalisierte Button-Aktion ────────────────────
+# INFO: Alternative without automation — template sensor that normalizes
+# the last action. Good for dashboard display.
+# INFO: Alternative ohne Automation — Template-Sensor der die letzte
+# Aktion normalisiert. Gut fuer Dashboard-Anzeige.
+template:
+  - sensor:
+      - name: "XX_RAUM Taster Aktion"  # DEPLOY: room name
+        unique_id: lia_XX_RAUM_button_action  # DEPLOY
+        state: >-
+          {{ this.state | default('none') }}
+          {# INFO: Wird von der Button-Bridge Automation gesetzt #}
+          {# Alternatives Pattern: Direkt im Template via trigger #}
+
+# ── Automations ──────────────────────────────────────────────────────
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  # ═══════ Button Bridge: Protocol Normalizer ════════
+  # ═══════ Button Bridge: Protokoll-Normalisierer ═══════
+  - id: lia_XX_RAUM_button_bridge  # DEPLOY
+    alias: "XX_RAUM — Taster Bridge"  # DEPLOY: room name
+    description: >-
+      Normalisiert Taster-Events und fuehrt state-abhaengige Aktionen aus.
+      Unterstuetzt ZHA, Z2M, HmIP, deCONZ.
+    mode: queued
+    max: 5
+    triggers:
+      # ── ZHA Taster ──
+      # DEPLOY: Uncomment + anpassen wenn ZHA
+      # - trigger: event
+      #   event_type: zha_event
+      #   event_data:
+      #     device_ieee: "XX:XX:XX:XX:XX:XX:XX:XX"
+      #   id: zha_button
+
+      # ── Z2M Taster ──
+      # DEPLOY: Uncomment + anpassen wenn Zigbee2MQTT
+      - trigger: state
+        entity_id: sensor.XX_RAUM_taster_action  # DEPLOY: Z2M action sensor
+        not_from:
+          - unavailable
+          - unknown
+          - ""  # Z2M setzt auf "" nach Event
+        id: z2m_button
+
+      # ── HmIP Taster ──
+      # DEPLOY: Uncomment + anpassen wenn HmIP
+      # - trigger: event
+      #   event_type: homematic.keypress
+      #   event_data:
+      #     name: "XX_RAUM Taster"
+      #   id: hmip_button
+
+      # ── deCONZ Taster ──
+      # DEPLOY: Uncomment + anpassen wenn deCONZ
+      # - trigger: event
+      #   event_type: deconz_event
+      #   event_data:
+      #     id: "XX_RAUM_taster"
+      #   id: deconz_button
+
+    conditions: []
+    actions:
+      - variables:
+          # ═══════ PROTOKOLL-NORMALISIERUNG ═══════
+          action: >-
+            {% if trigger.id == 'zha_button' %}
+              {% set cmd = trigger.event.data.command | default('') %}
+              {% if cmd in ['toggle', 'on', 'off_with_effect'] %}short_press
+              {% elif cmd in ['move_with_on_off', 'move'] %}hold
+              {% elif cmd in ['stop', 'stop_with_on_off'] %}hold_release
+              {% elif cmd == 'step' %}double_press
+              {% else %}{{ cmd }}{% endif %}
+            {% elif trigger.id == 'z2m_button' %}
+              {% set s = trigger.to_state.state | lower %}
+              {% if s in ['single', 'on', 'off', 'toggle'] %}short_press
+              {% elif s in ['hold', 'press'] %}long_press
+              {% elif s == 'double' %}double_press
+              {% elif s == 'triple' %}triple_press
+              {% elif s == 'release' %}hold_release
+              {% else %}{{ s }}{% endif %}
+            {% elif trigger.id == 'hmip_button' %}
+              {% set p = trigger.event.data.param | default('') %}
+              {% if p == 'PRESS_SHORT' %}short_press
+              {% elif p == 'PRESS_LONG' %}long_press
+              {% elif p == 'PRESS_LONG_RELEASE' %}hold_release
+              {% else %}{{ p | lower }}{% endif %}
+            {% elif trigger.id == 'deconz_button' %}
+              {% set e = trigger.event.data.event | default(0) | int %}
+              {% if e == 1002 %}short_press
+              {% elif e == 1001 %}hold
+              {% elif e == 1003 %}hold_release
+              {% elif e == 1004 %}double_press
+              {% elif e == 1005 %}triple_press
+              {% else %}unknown_{{ e }}{% endif %}
+            {% else %}unknown{% endif %}
+
+          # Current state of the target entity (for context-aware actions)
+          # Aktueller State der Ziel-Entity (fuer context-aware Aktionen)
+          light_on: "{{ is_state('light.XX_RAUM', 'on') }}"
+          # DEPLOY: light entity
+
+      # ═══════ STATE-ABHAENGIGE AKTIONEN (AP-31) ═══════
+      - choose:
+          # ── Short Press: Toggle light ──
+          # ── Short Press: Toggle Licht ──
+          - conditions: "{{ action == 'short_press' }}"
+            sequence:
+              - action: light.toggle
+                target:
+                  entity_id: light.XX_RAUM  # DEPLOY: light entity
+
+          # ── Long Press: Light OFF (force) ──
+          # ── Long Press: Licht AUS (force) ──
+          - conditions: "{{ action == 'long_press' }}"
+            sequence:
+              - action: light.turn_off
+                target:
+                  entity_id: light.XX_RAUM  # DEPLOY: light entity
+              # Set override (pause FSM)
+              # Override setzen (FSM pausieren)
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.lia_XX_RAUM_manual_override  # DEPLOY
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_XX_RAUM_override_timer  # DEPLOY
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_XX_RAUM_override_timer  # DEPLOY
+                data:
+                  duration: "01:00:00"
+
+          # ── Double Press: Cleaning light (100%, cold white) ──
+          # ── Double Press: Putzlicht (100%, kaltweiß) ──
+          - conditions: "{{ action == 'double_press' }}"
+            sequence:
+              - action: light.turn_on
+                target:
+                  entity_id: light.XX_RAUM  # DEPLOY: light entity
+                data:
+                  brightness_pct: 100
+                  color_temp_kelvin: 5500  # DEPLOY: cleanup light color temp
+              # Set override
+              # Override setzen
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.lia_XX_RAUM_manual_override  # DEPLOY
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_XX_RAUM_override_timer  # DEPLOY
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_XX_RAUM_override_timer  # DEPLOY
+                data:
+                  duration: "01:00:00"
+
+          # ── Triple Press: Night light (5%, warm white) ──
+          # ── Triple Press: Nachtlicht (5%, warmweiss) ──
+          - conditions: "{{ action == 'triple_press' }}"
+            sequence:
+              - action: light.turn_on
+                target:
+                  entity_id: light.XX_RAUM  # DEPLOY: light entity
+                data:
+                  brightness_pct: 5
+                  color_temp_kelvin: 2700  # DEPLOY: night light color temp
+              # Set override (longer for night light)
+              # Override setzen (laenger fuer Nachtlicht)
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.lia_XX_RAUM_manual_override  # DEPLOY
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_XX_RAUM_override_timer  # DEPLOY
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_XX_RAUM_override_timer  # DEPLOY
+                data:
+                  duration: "08:00:00"  # Nachtlicht bis morgens
+
+        # ── Unknown action: log ──
+        # ── Unbekannte Aktion: Loggen ──
+        default:
+          - action: persistent_notification.create
+            data:
+              title: "Taster: Unbekannte Aktion"
+              message: >-
+                XX_RAUM Taster: '{{ action }}' (Trigger: {{ trigger.id }})
+                Bitte in Button-Bridge konfigurieren.
+              notification_id: lia_button_unknown_XX_RAUM

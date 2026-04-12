@@ -1,0 +1,421 @@
+#!/bin/bash
+set -euo pipefail
+# lily-agent — Claude Code Wrapper für Home Assistant OS
+
+#
+# Public: lia | lia health | lia inventory | lia query | lia validate
+#         lia can-edit | lia refcheck | lia ccu | lia fsm | lia cleanup | lia learn | lia update | lia setup
+#         lia audit | lia review | lia impact | lia scan | lia energy-check
+#         lia token | lia syntax-upgrade | lia sensor-lookup | lia yaml-write | lia hacs-audit
+#         lia hmip | lia diagnose | lia dashboard
+#         lia update-check
+
+# ── Paths ─────────────────────────────────────────────────────────────────────
+_SELF="${BASH_SOURCE[0]}"
+_LILY_DIR="$(cd "$(dirname "$_SELF")" && pwd)"
+
+# Version: zentral aus VERSION-Datei, nie hardcoded
+VERSION="unknown"
+for _vf in "${_LILY_DIR}/lily-agent.d/VERSION" "/config/.lily-agent/VERSION" "${_LILY_DIR}/VERSION"; do
+  [[ -f "$_vf" && -s "$_vf" ]] && { VERSION=$(<"$_vf"); break; }
+done
+VERSION="${VERSION:-unknown}"
+_LIB_DIR="${_LILY_DIR}/lily-agent.d/lib"
+_CMD_DIR="${_LILY_DIR}/lily-agent.d/commands"
+[[ -d "${_LIB_DIR}" ]] || _LIB_DIR="${_LILY_DIR}/lib"
+[[ -d "${_CMD_DIR}" ]] || _CMD_DIR="${_LILY_DIR}/commands"
+
+# ── Core only at startup ─────────────────────────────────────────────────────
+if [[ ! -f "${_LIB_DIR}/core.sh" ]]; then
+  echo "❌ core.sh fehlt — reinstall: bash /config/.lily-agent/reinstall.sh" >&2; exit 1
+fi
+source "${_LIB_DIR}/core.sh"
+
+# ── Command Runner ───────────────────────────────────────────────────────────
+# Commands laufen in einer Subshell: eigener Kontext, eigenes set -e.
+# - Commands koennen intern set -euo pipefail nutzen (bleibt in ihrer Subshell)
+# - exit in der Subshell killt nicht den Dispatcher
+# - Kein set +e Seiteneffekt im Parent
+# - Exit-Code wird sauber durchgereicht
+_run() {
+  local _rc=0
+  ("$@") || _rc=$?
+  if [[ $_rc -ne 0 ]]; then
+    echo "" >&2
+    echo "⚠️  Befehl fehlgeschlagen (Exit-Code $_rc)" >&2
+    echo "   Bei wiederholtem Fehler: lia health" >&2
+  fi
+  return $_rc
+}
+
+# ── DE→EN Alias-Mapping ──────────────────────────────────────────────────────
+case "${1:-}" in
+  inventar)       set -- "inventory" "${@:2}" ;;
+  abfrage)        set -- "query" "${@:2}" ;;
+  pruefen)        set -- "validate" "${@:2}" ;;
+  schreibbar)     set -- "can-edit" "${@:2}" ;;
+  referenzen)     set -- "refcheck" "${@:2}" ;;
+  wartung)        set -- "cleanup" "${@:2}" ;;
+  einrichten)     set -- "setup" "${@:2}" ;;
+  zustand)        set -- "fsm" "${@:2}" ;;
+  migration)      set -- "ccu" "${@:2}" ;;
+  strukturdiff)   set -- "migrate" "${@:2}" ;;
+  sammeln)        set -- "collect" "${@:2}" ;;
+  erkunden)       set -- "kennen" "${@:2}" ;;
+  status)         set -- "health" "${@:2}" ;;
+  kontext)        set -- "context" "${@:2}" ;;
+  merken)         set -- "learn" "${@:2}" ;;
+  aktualisierung) set -- "update" "${@:2}" ;;
+  pruefung)       set -- "audit" "${@:2}" ;;
+  bewertung)      set -- "review" "${@:2}" ;;
+  auswirkung)     set -- "impact" "${@:2}" ;;
+  raumscan)       set -- "scan" "${@:2}" ;;
+  energie)        set -- "energy-check" "${@:2}" ;;
+  kosten)         set -- "token" "${@:2}" ;;
+  sensor)         set -- "sensor-lookup" "${@:2}" ;;
+  homematic)      set -- "hmip" "${@:2}" ;;
+  diagnose)       set -- "diagnose" "${@:2}" ;;
+  heizung)        set -- "heating" "${@:2}" ;;
+  dashboard)      set -- "dashboard" "${@:2}" ;;
+  hacs-pruefen)   set -- "hacs-audit" "${@:2}" ;;
+  updatecheck)    set -- "update-check" "${@:2}" ;;
+  batterie)       set -- "battery" "${@:2}" ;;
+  hilfe)          set -- "help" "${@:2}" ;;
+esac
+
+# ── Claude Code Guard ─────────────────────────────────────────────────────────
+if in_claude_code && [[ ! "${1:-}" =~ ^(setup|help|health|context|inventory|collect|query|validate|can-edit|refcheck|ccu|fsm|cleanup|learn|update|migrate|audit|review|impact|scan|energy-check|token|syntax-upgrade|sensor-lookup|memory|kennen|yaml-write|hacs-audit|hmip|diagnose|dashboard|update-check|battery|bye|template|heating)$ ]]; then
+  echo "⛔ Diesen Befehl gibt es nicht oder er ist nur im SSH-Terminal verfuegbar."
+  echo "   Schreib einfach was du brauchst — Claude nutzt die Werkzeuge automatisch."
+  echo "   Hilfe: lia help"
+  exit 1
+fi
+
+# ── Dispatcher (lazy: source nur was gebraucht wird) ─────────────────────────
+_START_TS=$(date +%s)
+log "CMD" "lia $*"
+
+# Schicht 1: Session-Mitschrift bei JEDEM Aufruf sichern (nicht nur bei Start).
+# Falls Session unerwartet endet (Crash, Browser zu, Container-Restart),
+# ist die Mitschrift bis zum letzten lia-Aufruf gesichert.
+# ── Session-Ende Funktion (löst local-outside-function Problem) ───────────────
+_session_end() {
+  # Usage: _session_end <emoji> <mode> <dur_seconds>
+  local _emoji="$1" _mode="$2" _dur="$3"
+
+  # Git: gestaged Änderungen committen
+  if [[ -d /config/.git ]]; then
+    local _staged
+    _staged=$(cd /config && git diff --cached --name-only 2>/dev/null | wc -l)
+    if [[ $_staged -gt 0 ]]; then
+      (cd /config && git commit -m "LIA Session $(date '+%Y-%m-%d %H:%M')" \
+        --no-gpg-sign --quiet 2>/dev/null) || true
+    fi
+  fi
+
+  # Änderungen zählen
+  local _changes=0
+  if [[ -d "${STATE_DIR}/pre-change" ]]; then
+    _changes=$(find "${STATE_DIR}/pre-change" -type f -newer "${ACTIVITY_LOG}" 2>/dev/null | wc -l) || true
+  fi
+
+  # Watchdog auf 1 Min
+  if [[ -n "${SUPERVISOR_TOKEN:-}" ]]; then
+    curl -sf -X POST -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
+      -H "Content-Type: application/json" \
+      -d '{"entity_id":"timer.lia_idle_watchdog","duration":"00:01:00"}' \
+      http://supervisor/core/api/services/timer/start >/dev/null 2>&1 || true
+  fi
+
+  # Telegram
+  local _tg_info="$((_dur / 60)) Min"
+  [[ $_changes -gt 0 ]] && _tg_info="${_tg_info}, ${_changes} Aenderung(en)"
+  send_telegram "$(printf '%s <b>%s</b> — Session beendet (%s)' "$_emoji" "$(html_esc "$SYSTEM_NAME")" "$_tg_info")" 2>/dev/null || true
+
+  # HA Persistent Notification
+  if [[ -n "${SUPERVISOR_TOKEN:-}" ]]; then
+    local _ha_msg="Session beendet ($((_dur / 60)) Min)"
+    [[ $_changes -gt 0 ]] && _ha_msg="${_ha_msg} — ${_changes} Datei(en) geaendert"
+    _ha_msg="${_ha_msg}. Log: /config/logs/lily-agent/"
+    curl -sf -X POST -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
+      -H "Content-Type: application/json" \
+      -d "$(printf '{"title":"LIA Session","message":"%s","notification_id":"lia_session"}' "$_ha_msg")" \
+      http://supervisor/core/api/services/persistent_notification/create >/dev/null 2>&1 || true
+  fi
+
+  # Terminal (nur bei explicit bye)
+  if [[ "$_mode" == "explicit" ]]; then
+    echo ""
+    echo "  ✅ Session beendet ($((_dur / 60)) Min)"
+    if [[ $_changes -gt 0 ]]; then
+      echo "     📝 ${_changes} Datei(en) geändert (Backups in ${STATE_DIR}/pre-change/)"
+    else
+      echo "     Keine Dateien geändert"
+    fi
+    echo "     Activity Log:  ${ACTIVITY_LOG}"
+    echo ""
+    echo "  Add-on wird in ~1 Min automatisch gestoppt."
+    echo "  Jetzt 'exit' eingeben."
+    echo ""
+  fi
+}
+
+_sync_sessions() {
+  local _src="${HOME:-.}/.claude" _dst="/config/logs/lily-agent/sessions"
+  [[ -d "$_src" ]] || return 0
+  mkdir -p "$_dst" 2>/dev/null || return 0
+  # Erststart: .last_sync mit Epoch-0 anlegen damit find alle Dateien findet
+  [[ -f "$_dst/.last_sync" ]] || touch -t 197001010000 "$_dst/.last_sync" 2>/dev/null || true
+  find "$_src" -path "*/conversations/*" -type f -newer "$_dst/.last_sync" 2>/dev/null | while read -r _cf; do
+    local _name; _name="$(date '+%Y%m%d_%H%M%S')_$(basename "$_cf")"
+    cp -n "$_cf" "$_dst/$_name" 2>/dev/null || true
+  done || true
+  touch "$_dst/.last_sync" 2>/dev/null || true
+}
+_sync_sessions &
+
+# Watchdog: Idle-Timer zuruecksetzen — doppelt mit statusline.sh, aber als Fallback
+# falls Statusline nicht aktiv ist (z.B. direkte lia-Aufrufe außerhalb Claude Session)
+if [[ -n "${SUPERVISOR_TOKEN:-}" ]]; then
+  curl -sf -X POST -H "Authorization: Bearer ${SUPERVISOR_TOKEN}" \
+    -H "Content-Type: application/json" \
+    -d '{"entity_id":"timer.lia_idle_watchdog"}' \
+    http://supervisor/core/api/services/timer/start >/dev/null 2>&1 &
+fi
+case "${1:-}" in
+  help)
+    cat <<EOF2
+
+  lily-agent v${VERSION} — Commands:
+
+  lia context        Session-Kontext (1 Aufruf, alles drin)    (DE: kontext)
+  lia health         Schnelldiagnose (--diff, --deep)           (DE: status)
+  lia inventory      Entity/Device/Area Inventar               (DE: inventar / sammeln)
+  lia query          HA-State-Abfragen                         (DE: abfrage)
+  lia validate       YAML + Entity-Check vor dem Schreiben     (DE: pruefen)
+  lia can-edit       Schreibbarkeit pruefen                    (DE: schreibbar)
+  lia refcheck       Wo wird eine Entity referenziert?         (DE: referenzen)
+  lia fsm            FSM-Toolbox (scan, status, gather, scaffold, validate, review, audit, kb)
+  lia cleanup        System-Hygiene (scan, registry, db, yaml, apply, trash, gather)
+  lia ccu            CCU3-Migration (setup, teardown, scan, preflight, migrate, latest)  (DE: migration)
+  lia learn          Erkenntnis sofort sichern                 (DE: merken)
+  lia update         Prüft auf neue Version                    (DE: aktualisierung)
+  lia migrate        Upgrade-Assistent (Struktur-Diff)         (DE: strukturdiff)
+  lia setup          Telegram + Systemname (nur SSH)           (DE: einrichten)
+
+  Aktuelle Version:
+  lia heating        Heizung (card setup|update|scan, control)  (DE: heizung)
+  lia hmip           HmIP namespace (doctor|buttons|rf-health|heating|card)
+  lia diagnose       Automation-Diagnose (Trace/States/Timer)
+  lia dashboard      Dashboard-Audit (check)
+  lia hacs-audit     Custom Integrations auf Manifest-/Flow-Risiken prüfen
+  lia battery        Batterie-Status, Card-Generator, To-Do-Export
+  lia update-check   Syntax/HACS/Deprecation-Patterns prüfen
+  lia kennen         System kennenlernen (Bereiche, Integrationen, Lücken)
+  lia bye            Session sauber beenden (Sync + Log)       (DE: tschuess)
+  lia template       Automationen als wiederverwendbare Vorlagen speichern + teilen (DE: vorlage)
+
+  Tools:
+  lia memory         Persistentes Lern-System
+  lia audit          Automation-Audit (Severity + Findings)    (DE: pruefung)
+  lia review         2-Layer Automation-Review                 (DE: bewertung)
+  lia impact         Entity-/Device-/Area-Auswirkungsanalyse   (DE: auswirkung)
+  lia scan           Raum-/Area-Scan mit Vorschlägen           (DE: raumscan)
+  lia energy-check   Energy Dashboard Sensor-Validierung       (DE: energie)
+  lia token          Token & Cost Tracker                      (DE: kosten)
+  lia syntax-upgrade YAML-Syntax Modernisierung
+  lia sensor-lookup  Sensor-KB Nachschlagen                   (DE: sensor)
+  lia yaml-write     Kommentar-erhaltende YAML-Änderungen
+
+  Tipp: 'lia context' liefert alles für den Session-Start in 1 Aufruf.
+
+EOF2
+    exit 0
+    ;;
+  context)
+    _update_hint
+    # Erststart-Erkennung (wird normalerweise im Session-Start-Block gemacht,
+    # aber lia-start.sh macht exec lia context und überspringt diesen Block)
+    if [[ -f "${STATE_DIR}/first_run.pending" ]]; then
+      _onb="${STATE_DIR}/tools/lia_onboarding.py"
+      if [[ -f "$_onb" ]]; then
+        _fr=$(python3 "$_onb" --first-run 2>/dev/null || echo "KNOWN_SYSTEM")
+        if [[ "$_fr" == "FIRST_RUN" ]]; then
+          echo ""
+          echo "  Erststart erkannt — starte gefuehrtes Onboarding..."
+          echo ""
+          _load "${_CMD_DIR}/setup.sh"; _run cmd_setup_guided
+          echo ""
+        fi
+      fi
+    fi
+    shift
+    _tool=$(_find_tool "lia_context.py") || { echo "❌ lia_context.py nicht gefunden"; exit 1; }
+    python3 "$_tool" --session "$@"
+    exit $?
+    ;;
+  health)         _load "${_CMD_DIR}/health.sh";         _run cmd_health "$@" ;;
+  setup)          _load "${_CMD_DIR}/setup.sh";          _run cmd_setup "$@" ;;
+  inventory)      _load "${_CMD_DIR}/inventory.sh";      _run cmd_inventory "$@" ;;
+  collect)        _load "${_CMD_DIR}/inventory.sh";      _run cmd_inventory "$@" ;;
+  validate)       _load "${_CMD_DIR}/validate.sh";       _run cmd_validate "$@" ;;
+  can-edit)       _load "${_CMD_DIR}/can-edit.sh";       _run cmd_can_edit "$@" ;;
+  query)          _load "${_CMD_DIR}/query.sh";          _run cmd_query "$@" ;;
+  refcheck)       _load "${_CMD_DIR}/refcheck.sh";       _run cmd_refcheck "$@" ;;
+  ccu)            _load "${_CMD_DIR}/ccu.sh";            _run cmd_ccu "$@" ;;
+  fsm)            _load "${_LIB_DIR}/fsm.sh";            _run cmd_fsm "$@" ;;
+  cleanup)        _load "${_CMD_DIR}/cleanup.sh";        _run cmd_cleanup "$@" ;;
+  learn)          _load "${_CMD_DIR}/learn.sh";          _run cmd_learn "$@" ;;
+  update)         _load "${_CMD_DIR}/update.sh";         _run cmd_update "$@" ;;
+  migrate)        _load "${_CMD_DIR}/migrate.sh";        _run cmd_migrate "$@" ;;
+  audit)          _load "${_CMD_DIR}/audit.sh";          _run cmd_audit "$@" ;;
+  review)         _load "${_CMD_DIR}/review.sh";         _run cmd_review "$@" ;;
+  impact)         _load "${_CMD_DIR}/impact.sh";         _run cmd_impact "$@" ;;
+  scan)           _load "${_CMD_DIR}/scan.sh";           _run cmd_scan "$@" ;;
+  energy-check)   _load "${_CMD_DIR}/energy-check.sh";   _run cmd_energy_check "$@" ;;
+  token)          _load "${_CMD_DIR}/token.sh";          _run cmd_token "$@" ;;
+  syntax-upgrade) _load "${_CMD_DIR}/syntax-upgrade.sh"; _run cmd_syntax_upgrade "$@" ;;
+  sensor-lookup)  _load "${_CMD_DIR}/sensor-lookup.sh";  _run cmd_sensor_lookup "$@" ;;
+  yaml-write)     _load "${_CMD_DIR}/yaml-write.sh";     _run cmd_yaml_write "$@" ;;
+  hacs-audit)     _load "${_CMD_DIR}/hacs-audit.sh";     _run cmd_hacs_audit "$@" ;;
+  update-check)   _load "${_CMD_DIR}/update-check.sh";   _run cmd_update_check "$@" ;;
+  battery)        _load "${_CMD_DIR}/battery.sh";       _run cmd_battery "$@" ;;
+  diagnose)       _load "${_CMD_DIR}/diagnose.sh";       _run cmd_diagnose "$@" ;;
+  dashboard)      _load "${_CMD_DIR}/dashboard.sh";      _run cmd_dashboard "$@" ;;
+  heating)        _load "${_CMD_DIR}/heating.sh";       _run cmd_heating "$@" ;;
+  hmip)
+    HMIP_CMD="${2:-help}"
+    case "$HMIP_CMD" in
+      doctor)    _load "${_CMD_DIR}/hmip/doctor.sh";    _run cmd_hmip_doctor "$@" ;;
+      buttons)   _load "${_CMD_DIR}/hmip/buttons.sh";   _run cmd_hmip_buttons "$@" ;;
+      rf-health) _load "${_CMD_DIR}/hmip/rf-health.sh"; _run cmd_hmip_rf_health "$@" ;;
+      heating)   _load "${_CMD_DIR}/hmip/heating.sh";   _run cmd_hmip_heating "$@" ;;
+      card)      _load "${_CMD_DIR}/hmip/card.sh";      _run cmd_hmip_card "$@" ;;
+      help|"")
+        cat <<EOF2
+lia hmip: doctor | buttons | rf-health | heating | card
+
+  lia hmip doctor          Integration / Runtime-Check
+  lia hmip buttons         HmIP-Taster-Onboarding Wrapper
+  lia hmip rf-health       Funk- / Router- / unavailable-Check
+  lia hmip heating         Heizungs- / Wochenprogramm-Hinweise
+  lia hmip card            Schedule-Card generieren (list|room|overview)
+EOF2
+        ;;
+      *) echo "lia hmip: unbekannter Subcommand '$HMIP_CMD'"; exit 1 ;;
+    esac
+    ;;
+  memory)
+    MEMORY_CMD="${2:-status}"
+    shift 2 || shift
+    case "$MEMORY_CMD" in
+      learn)   _load "${_CMD_DIR}/memory/learn.sh";   _run cmd_memory_learn "$@" ;;
+      search)  _load "${_CMD_DIR}/memory/search.sh";  _run cmd_memory_search "$@" ;;
+      export)  _load "${_CMD_DIR}/memory/export.sh";  _run cmd_memory_export "$@" ;;
+      import)  _load "${_CMD_DIR}/memory/import.sh";  _run cmd_memory_import "$@" ;;
+      status)  _load "${_CMD_DIR}/memory/status.sh";  _run cmd_memory_status ;;
+      delete)  _load "${_CMD_DIR}/memory/delete.sh";  _run cmd_memory_delete ;;
+      *) echo "lia memory: learn|search|export|import|status|delete"; exit 1 ;;
+    esac
+    exit $?
+    ;;
+  kennen)        _load "${_CMD_DIR}/kennen.sh";        _run cmd_kennen "$@" ;;
+  template|vorlage)
+    _tmpl_tool=$(_find_tool "lia_template_learn.py") || { echo "❌ lia_template_learn.py nicht gefunden"; exit 1; }
+    shift
+    python3 "$_tmpl_tool" "$@"
+    ;;
+  bye|tschuess)
+    _sync_sessions 2>/dev/null
+    wait 2>/dev/null
+    _dur=$(( $(date +%s) - _START_TS ))
+    log_activity "session_end" 0 duration_s="$_dur"
+    log "CMD" "lia bye — Session beendet"
+    _session_end "🔴" "explicit" "$_dur"
+    exit 0
+    ;;
+  "") ;;  # Session start — fall through
+  *)
+    echo "Unbekannter Befehl: ${1}"
+    echo "Tipp: lia help"
+    exit 1
+    ;;
+esac
+_rc=$?
+if [[ -n "${1:-}" ]]; then
+  _dur=$(( $(date +%s) - _START_TS ))
+  log "CMD" "lia ${1} exit=${_rc}"
+  # Topic: Befehl + erstes Argument (z.B. "review Flur_Licht", "learn hardware")
+  _topic="${1}${2:+ ${2}}"
+  log_activity "${1}" "$_rc" duration_s="$_dur" args="${_topic}"
+  exit "$_rc"
+fi
+
+# ── Session-Start (P-01 fail-closed: essentials must exist + integrity) ───────
+_SYS=$(html_esc "$SYSTEM_NAME")
+
+if [[ ! -f "/config/CLAUDE.md" ]]; then
+  send_telegram "🚨 <b>${_SYS}</b> — CLAUDE.md fehlt"
+  echo "❌ CLAUDE.md fehlt — reinstall.sh ausführen"; exit 1
+fi
+
+# CLAUDE.md Drift-Check (Konsistenz, kein Trust-Anchor)
+if [[ -f "${STATE_DIR}/CLAUDE.md.release" ]]; then
+  _live_h=$(sha256sum /config/CLAUDE.md 2>/dev/null | cut -d' ' -f1)
+  _rel_h=$(sha256sum "${STATE_DIR}/CLAUDE.md.release" 2>/dev/null | cut -d' ' -f1)
+  if [[ "$_live_h" != "$_rel_h" ]]; then
+    wrn "CLAUDE.md weicht von Release-Version ab"
+    wrn "  Pruefen: diff /config/CLAUDE.md ${STATE_DIR}/CLAUDE.md.release"
+    wrn "  Uebernehmen: cp /config/CLAUDE.md ${STATE_DIR}/CLAUDE.md.release"
+  fi
+fi
+
+_policy="${STATE_DIR}/.claude-global/settings.json"
+if [[ ! -f "$_policy" ]]; then
+  send_telegram "🚨 <b>${_SYS}</b> — settings.json fehlt"
+  echo "❌ settings.json fehlt — reinstall.sh ausführen"; exit 1
+fi
+
+# settings.json Drift-Check (Konsistenz)
+if [[ -f "${STATE_DIR}/settings.json.default" ]]; then
+  _sj_h=$(sha256sum "$_policy" 2>/dev/null | cut -d' ' -f1)
+  _sj_def=$(sha256sum "${STATE_DIR}/settings.json.default" 2>/dev/null | cut -d' ' -f1)
+  if [[ "$_sj_h" != "$_sj_def" ]]; then
+    wrn "settings.json weicht von Default ab — ggf. reinstall.sh oder settings.local.json nutzen"
+  fi
+fi
+
+_onboarding="${STATE_DIR}/tools/lia_onboarding.py"
+if [[ -f "$_onboarding" ]]; then
+  _fr=$(python3 "$_onboarding" --first-run 2>/dev/null || echo "KNOWN_SYSTEM")
+  if [[ "$_fr" == "FIRST_RUN" ]]; then
+    echo ""
+    echo "  Erststart erkannt — starte gefuehrtes Onboarding..."
+    echo ""
+    _load "${_CMD_DIR}/setup.sh"; _run cmd_setup_guided
+    echo ""
+  fi
+fi
+send_telegram "$(printf '🟢 <b>%s</b> — Session gestartet' "$_SYS")"
+log_activity "session_start" 0
+
+# Trap: Session sauber beenden wenn Prozess gekillt wird (ttyd/Add-on-Stop)
+_LIA_SESSION_ENDED=0
+_cleanup_session() {
+  [[ $_LIA_SESSION_ENDED -eq 1 ]] && return 0
+  _LIA_SESSION_ENDED=1
+  _dur=$(( $(date +%s) - _START_TS ))
+  _last_cmd=""
+  [[ -f "${ACTIVITY_LOG}" ]] && _last_cmd=$(tail -1 "${ACTIVITY_LOG}" 2>/dev/null | python3 -c "import json,sys; print(json.load(sys.stdin).get('cmd',''))" 2>/dev/null || echo "")
+  [[ "$_last_cmd" == "session_end" ]] && return 0
+  _sync_sessions 2>/dev/null || true
+  log_activity "session_exit" 0 duration_s="$_dur" mode="implicit_exit"
+  log "CMD" "lia session implicit-exit"
+  _session_end "🟠" "implicit" "$_dur"
+}
+trap '_cleanup_session' EXIT TERM INT HUP
+
+claude "$@"
+_rc=$?
+_cleanup_session
+exit "$_rc"

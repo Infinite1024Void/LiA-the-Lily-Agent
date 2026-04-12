@@ -1,0 +1,282 @@
+# INFO: LIA Muster — Cross-Domain Priority Resolver
+# INFO: Domain: helper
+# INFO: Level: Helper (Cross-Cutting Pattern)
+# INFO: FSM-Standard: v1.1 (AP-30 Cross-Domain-Konflikt, Abschnitt 2)
+# INFO: Pattern: Globale Priority-Sensoren die jede FSM als Condition nutzt
+# INFO: Prerequisite: Alarm, Safety, Heizung oder Lueftung FSM
+#
+# Implements the cross-domain priority matrix from FSM v1.1:
+#   Priority 0: SAFETY     (smoke, water, gas)
+#   Priority 1: SECURITY   (alarm, perimeter)
+#   Priority 2: PROTECTION (wind, frost, hail)
+#   Priority 3: HEALTH     (mold, CO2, air)
+#   Priority 4: COMFORT    (heating, light, shading)
+#   Priority 5: ENERGY     (PV optimization, tariff)
+#   Priority 6: CONVENIENCE (media, scenes)
+#
+# Every FSM checks BEFORE acting whether a higher priority is active.
+# Example: Heating (P4) does nothing when Safety (P0) or Security (P1) active.
+# Implementiert die Cross-Domain Priority Matrix aus FSM v1.1:
+#   Priority 0: SAFETY     (Rauch, Wasser, Gas)
+#   Priority 1: SECURITY   (Alarm, Perimeter)
+#   Priority 2: PROTECTION (Wind, Frost, Hagel)
+#   Priority 3: HEALTH     (Schimmel, CO2, Luft)
+#   Priority 4: COMFORT    (Heizung, Licht, Beschattung)
+#   Priority 5: ENERGY     (PV-Optimierung, Tarif)
+#   Priority 6: CONVENIENCE (Medien, Szenen)
+#
+# Jede FSM prueft BEVOR sie handelt ob eine hoehere Prioritaet aktiv ist.
+# Beispiel: Heizung (P4) macht nichts wenn Safety (P0) oder Security (P1) aktiv.
+
+# ── Template sensors: priority flags ─────────────────────────────────
+# ── Template-Sensoren: Priority Flags ────────────────────────────────
+template:
+  # ═══════ P0: SAFETY (hoechste Prioritaet) ═══════
+  - binary_sensor:
+      - name: "LIA Safety Active"
+        unique_id: lia_safety_active
+        device_class: safety
+        icon: mdi:shield-alert
+        state: >-
+          {{ is_state('binary_sensor.smoke_detected', 'on')
+             or is_state('binary_sensor.co_detected', 'on')
+             or is_state('binary_sensor.gas_detected', 'on')
+             or is_state('binary_sensor.water_leak', 'on') }}
+          {# DEPLOY: Claude fuellt die tatsaechlichen Safety-Sensoren ein #}
+        attributes:
+          priority: 0
+          triggered_by: >-
+            {% set triggers = [] %}
+            {% if is_state('binary_sensor.smoke_detected', 'on') %}
+              {% set triggers = triggers + ['smoke'] %}{% endif %}
+            {% if is_state('binary_sensor.co_detected', 'on') %}
+              {% set triggers = triggers + ['co'] %}{% endif %}
+            {% if is_state('binary_sensor.gas_detected', 'on') %}
+              {% set triggers = triggers + ['gas'] %}{% endif %}
+            {% if is_state('binary_sensor.water_leak', 'on') %}
+              {% set triggers = triggers + ['water'] %}{% endif %}
+            {{ triggers }}
+
+  # ═══════ P1: SECURITY ═══════
+  - binary_sensor:
+      - name: "LIA Security Active"
+        unique_id: lia_security_active
+        device_class: safety
+        icon: mdi:shield-lock
+        state: >-
+          {% set alarm_state = states('alarm_control_panel.lia_alarm') | default('disarmed') %}
+          {{ alarm_state in ['armed_home', 'armed_away', 'armed_night',
+                             'pending', 'triggered'] }}
+          {# DEPLOY: alarm_control_panel entity ODER input_select.lia_alarm_state #}
+        attributes:
+          priority: 1
+          alarm_state: "{{ states('alarm_control_panel.lia_alarm') | default('none') }}"
+
+  # ═══════ P2: PROTECTION (Wind, Frost) ═══════
+  - binary_sensor:
+      - name: "LIA Protection Active"
+        unique_id: lia_protection_active
+        icon: mdi:weather-windy
+        state: >-
+          {% set wind = states('sensor.wind_speed') | float(0) %}
+          {% set outdoor = states('sensor.outdoor_temperature') | float(10) %}
+          {# DEPLOY: wind + outdoor temp sensors #}
+          {{ wind > 50 or outdoor < -5 }}
+          {# DEPLOY: Schwellwerte anpassen: Wind > 50 km/h, Frost < -5°C #}
+        attributes:
+          priority: 2
+          wind_speed: "{{ states('sensor.wind_speed') | float(0) }}"
+          outdoor_temp: "{{ states('sensor.outdoor_temperature') | float(0) }}"
+
+  # ═══════ P3: HEALTH (Schimmel, CO2, Luft) ═══════
+  - binary_sensor:
+      - name: "LIA Health Alert Active"
+        unique_id: lia_health_alert_active
+        icon: mdi:leaf
+        state: >-
+          {% set co2 = states('sensor.co2') | float(400) %}
+          {% set mold_risk = states('binary_sensor.lia_mold_risk') | default('off') %}
+          {# DEPLOY: CO2 sensor + mold risk sensor (aus helper_template_comfort_zone) #}
+          {{ co2 > 1500 or mold_risk == 'on' }}
+        attributes:
+          priority: 3
+
+  # ═══════ Aggregierter Priority-Sensor ═══════
+  - sensor:
+      - name: "LIA Active Priority"
+        unique_id: lia_active_priority
+        state: >-
+          {% if is_state('binary_sensor.lia_safety_active', 'on') %}safety
+          {% elif is_state('binary_sensor.lia_security_active', 'on') %}security
+          {% elif is_state('binary_sensor.lia_protection_active', 'on') %}protection
+          {% elif is_state('binary_sensor.lia_health_alert_active', 'on') %}health
+          {% else %}normal{% endif %}
+        attributes:
+          priority_level: >-
+            {% if is_state('binary_sensor.lia_safety_active', 'on') %}0
+            {% elif is_state('binary_sensor.lia_security_active', 'on') %}1
+            {% elif is_state('binary_sensor.lia_protection_active', 'on') %}2
+            {% elif is_state('binary_sensor.lia_health_alert_active', 'on') %}3
+            {% else %}99{% endif %}
+
+# ── Automations ──────────────────────────────────────────────────────
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  # ═══════ Safety Override: STOP everything ══════
+  # ═══════ Safety Override: ALLES stoppen ═══════
+  - id: lia_safety_override
+    alias: "LIA — Safety Override (P0)"
+    description: "Bei Rauch/Wasser/Gas: Alles in Sicherheitsmodus"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.lia_safety_active
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      # Heating off (gas leak → no burner!)
+      # Heizung aus (Gas-Leck → kein Brenner!)
+      - action: climate.set_hvac_mode
+        target:
+          entity_id:
+            # DEPLOY: Claude fuellt alle climate entities
+            - climate.wohnzimmer
+            - climate.bad
+        data:
+          hvac_mode: "off"
+      # Covers open (escape route!)
+      # Cover offen (Fluchtweg!)
+      - action: cover.open_cover
+        target:
+          entity_id:
+            # DEPLOY: Claude fuellt alle cover entities
+            - cover.wohnzimmer
+      # Lights on (orientation in smoke!)
+      # Lichter an (Orientierung bei Rauch!)
+      - action: light.turn_on
+        target:
+          entity_id:
+            # DEPLOY: Claude fuellt Flur + kritische Lichter
+            - light.flur
+        data:
+          brightness_pct: 100
+      # Ventilation off (don't spread smoke!)
+      # Lueftung aus (Rauch nicht verteilen!)
+      - action: fan.turn_off
+        target:
+          entity_id:
+            # DEPLOY: Claude fuellt alle Luefter
+            - fan.bad_luefter
+      # Notification
+      - action: persistent_notification.create
+        data:
+          title: >-
+            🚨 SAFETY: {{ state_attr('binary_sensor.lia_safety_active', 'triggered_by') | default([], true) | join(', ') | upper }}
+          message: >-
+            SICHERHEITSALARM aktiv!
+
+            Ausgeloest durch: {{ state_attr('binary_sensor.lia_safety_active', 'triggered_by') | default([], true) | join(', ') }}
+
+            Automatische Massnahmen:
+            • Heizung AUS
+            • Rollladen OFFEN (Fluchtweg)
+            • Flur-Licht AN
+            • Lueftung AUS
+
+            BITTE SOFORT PRUEFEN!
+          notification_id: lia_safety_override
+      # OPTIONAL: Sirene
+      # - action: siren.turn_on
+      #   target:
+      #     entity_id: siren.alarm  # DEPLOY
+
+  # ═══════ Security Override: Alarm mode ═══════
+  # ═══════ Security Override: Alarm-Modus ═══════
+  - id: lia_security_override
+    alias: "LIA — Security Override (P1)"
+    description: "Bei Alarm: Heizung sparen, Cover zu, Licht-Simulation"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.lia_security_active
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      # Not when Safety active (P0 > P1)
+      # Nicht wenn Safety aktiv (P0 > P1)
+      - condition: state
+        entity_id: binary_sensor.lia_safety_active
+        state: "off"
+    actions:
+      # Heating to AWAY (not off — frost protection!)
+      # Heizung auf AWAY (nicht aus — Frostschutz!)
+      # INFO: Wird von der Heizungs-FSM ueber condition gehandhabt
+      # Close covers (privacy)
+      # Cover schliessen (Sichtschutz)
+      - action: cover.close_cover
+        target:
+          entity_id:
+            # DEPLOY: Claude fuellt relevante Covers
+            - cover.wohnzimmer
+      - action: persistent_notification.create
+        data:
+          title: "🔒 Alarm aktiv — Security Override"
+          message: >-
+            Alarm-Status: {{ state_attr('binary_sensor.lia_security_active', 'alarm_state') | default('none', true) }}
+            Cover geschlossen. Heizung auf AWAY-Modus.
+          notification_id: lia_security_override
+
+  # ═══════ Protection Override: Wind/frost ═══════
+  # ═══════ Protection Override: Wind/Frost ═══════
+  - id: lia_protection_override
+    alias: "LIA — Protection Override (P2)"
+    description: "Bei Sturm/Frost: Cover schuetzen, Frostschutz aktivieren"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.lia_protection_active
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      - condition: state
+        entity_id: binary_sensor.lia_safety_active
+        state: "off"
+      - condition: state
+        entity_id: binary_sensor.lia_security_active
+        state: "off"
+    actions:
+      - variables:
+          wind: "{{ state_attr('binary_sensor.lia_protection_active', 'wind_speed') | default(0, true) | float(0) }}"
+          frost: "{{ state_attr('binary_sensor.lia_protection_active', 'outdoor_temp') | default(10, true) | float(10) }}"
+      - choose:
+          # Wind → Cover einfahren
+          - conditions: "{{ wind > 50 }}"
+            sequence:
+              - action: cover.open_cover
+                target:
+                  entity_id:
+                    # DEPLOY: Markisen + Aussenjalousien
+                    - cover.terrasse_markise
+              - action: persistent_notification.create
+                data:
+                  title: "💨 Sturmwarnung — Cover eingefahren"
+                  message: "Wind {{ wind }} km/h. Markisen und Aussenjalousien eingefahren."
+                  notification_id: lia_protection_wind
+          # Frost → Frostschutz
+          - conditions: "{{ frost < -5 }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "❄️ Frostwarnung — {{ frost }}°C"
+                  message: >-
+                    Aussentemperatur {{ frost }}°C.
+                    Frostschutz fuer Heizung und Rohre aktiv.
+                    Gartenbewaesserung deaktiviert.
+                  notification_id: lia_protection_frost

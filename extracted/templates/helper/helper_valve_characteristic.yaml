@@ -1,0 +1,335 @@
+# INFO: LIA Muster — Ventilkennlinie erfassen
+# INFO: Domain: helper / heizung / control
+# INFO: Level: Infrastruktur (Phase 1.4)
+# INFO: Prerequisite: climate entity with valve_position, helper_thermal_inertia
+#
+# Maps valve opening percentage to actual heating rate.
+# eTRVs are highly nonlinear: 50% valve ≠ 50% heat output.
+# Collects data in 10%-bins (0-10, 10-20, ..., 90-100) over 7 days.
+#
+# Bildet Ventilöffnung auf tatsächliche Heizrate ab.
+# eTRVs sind stark nichtlinear: 50% Ventil ≠ 50% Wärmeabgabe.
+# Sammelt Daten in 10%-Bins (0-10, 10-20, ..., 90-100) über 7 Tage.
+#
+# Principle: When valve is at X% and heating rate is Y °C/h,
+# record the pair. Over time, build a characteristic curve.
+# This reveals the effective operating range of each valve.
+#
+# Prinzip: Wenn Ventil bei X% und Heizrate bei Y °C/h,
+# Paar aufzeichnen. Über Zeit ergibt sich die Kennlinie.
+# Das zeigt den effektiven Arbeitsbereich jedes Ventils.
+
+# ── Input helpers: one per valve bin ───────────────────────────────────
+# ── Input-Helper: einer pro Ventil-Bin ─────────────────────────────────
+# INFO: Stores the latest heating rate observed in each valve bin.
+# Mirror sensors (template section) expose these as sensor entities
+# for the statistics platform (which requires sensor sources).
+input_number:
+  wohnzimmer_vk_bin_10:  # DEPLOY: Raum (0-10%)
+    name: "Wohnzimmer VK 0-10%"  # DEPLOY
+    min: 0
+    max: 10
+    step: 0.01
+    unit_of_measurement: "°C/h"
+    icon: mdi:chart-bell-curve
+
+  wohnzimmer_vk_bin_20:  # DEPLOY: Raum (10-20%)
+    name: "Wohnzimmer VK 10-20%"  # DEPLOY
+    min: 0
+    max: 10
+    step: 0.01
+    unit_of_measurement: "°C/h"
+    icon: mdi:chart-bell-curve
+
+  wohnzimmer_vk_bin_30:  # DEPLOY: Raum (20-30%)
+    name: "Wohnzimmer VK 20-30%"  # DEPLOY
+    min: 0
+    max: 10
+    step: 0.01
+    unit_of_measurement: "°C/h"
+    icon: mdi:chart-bell-curve
+
+  wohnzimmer_vk_bin_40:  # DEPLOY: Raum (30-40%)
+    name: "Wohnzimmer VK 30-40%"  # DEPLOY
+    min: 0
+    max: 10
+    step: 0.01
+    unit_of_measurement: "°C/h"
+    icon: mdi:chart-bell-curve
+
+  wohnzimmer_vk_bin_50:  # DEPLOY: Raum (40-50%)
+    name: "Wohnzimmer VK 40-50%"  # DEPLOY
+    min: 0
+    max: 10
+    step: 0.01
+    unit_of_measurement: "°C/h"
+    icon: mdi:chart-bell-curve
+
+  wohnzimmer_vk_bin_60:  # DEPLOY: Raum (50-60%)
+    name: "Wohnzimmer VK 50-60%"  # DEPLOY
+    min: 0
+    max: 10
+    step: 0.01
+    unit_of_measurement: "°C/h"
+    icon: mdi:chart-bell-curve
+
+  wohnzimmer_vk_bin_70:  # DEPLOY: Raum (60-70%)
+    name: "Wohnzimmer VK 60-70%"  # DEPLOY
+    min: 0
+    max: 10
+    step: 0.01
+    unit_of_measurement: "°C/h"
+    icon: mdi:chart-bell-curve
+
+  wohnzimmer_vk_bin_80:  # DEPLOY: Raum (70-80%)
+    name: "Wohnzimmer VK 70-80%"  # DEPLOY
+    min: 0
+    max: 10
+    step: 0.01
+    unit_of_measurement: "°C/h"
+    icon: mdi:chart-bell-curve
+
+  wohnzimmer_vk_bin_90:  # DEPLOY: Raum (80-90%)
+    name: "Wohnzimmer VK 80-90%"  # DEPLOY
+    min: 0
+    max: 10
+    step: 0.01
+    unit_of_measurement: "°C/h"
+    icon: mdi:chart-bell-curve
+
+  wohnzimmer_vk_bin_100:  # DEPLOY: Raum (90-100%)
+    name: "Wohnzimmer VK 90-100%"  # DEPLOY
+    min: 0
+    max: 10
+    step: 0.01
+    unit_of_measurement: "°C/h"
+    icon: mdi:chart-bell-curve
+
+# ── Template sensors ───────────────────────────────────────────────────
+template:
+  - sensor:
+      # Current valve bin (10% steps)
+      # Aktueller Ventil-Bin (10%-Stufen)
+      - name: "Wohnzimmer Ventil Bin"  # DEPLOY
+        unique_id: lia_wohnzimmer_valve_bin  # DEPLOY
+        icon: mdi:gauge
+        state: >-
+          {% set v = state_attr('climate.wohnzimmer', 'valve_position') | float(0) %}
+          {# DEPLOY: climate entity #}
+          {% if v <= 0 %}closed
+          {% elif v <= 10 %}0-10
+          {% elif v <= 20 %}10-20
+          {% elif v <= 30 %}20-30
+          {% elif v <= 40 %}30-40
+          {% elif v <= 50 %}40-50
+          {% elif v <= 60 %}50-60
+          {% elif v <= 70 %}60-70
+          {% elif v <= 80 %}70-80
+          {% elif v <= 90 %}80-90
+          {% else %}90-100{% endif %}
+        attributes:
+          valve_pct: >-
+            {{ state_attr('climate.wohnzimmer', 'valve_position') | float(0) }}
+            {# DEPLOY: climate entity #}
+
+      # Mirror sensors: expose input_number bins as sensor entities
+      # (statistics platform requires sensor sources, not input_number)
+      # Spiegel-Sensoren: input_number Bins als sensor Entities
+      - name: "Wohnzimmer VK Sensor 0-10%"  # DEPLOY
+        unique_id: lia_wohnzimmer_vk_sensor_10  # DEPLOY
+        unit_of_measurement: "°C/h"
+        state_class: measurement
+        state: "{{ states('input_number.wohnzimmer_vk_bin_10') | float(0) }}"
+
+      - name: "Wohnzimmer VK Sensor 10-20%"  # DEPLOY
+        unique_id: lia_wohnzimmer_vk_sensor_20  # DEPLOY
+        unit_of_measurement: "°C/h"
+        state_class: measurement
+        state: "{{ states('input_number.wohnzimmer_vk_bin_20') | float(0) }}"
+
+      - name: "Wohnzimmer VK Sensor 20-30%"  # DEPLOY
+        unique_id: lia_wohnzimmer_vk_sensor_30  # DEPLOY
+        unit_of_measurement: "°C/h"
+        state_class: measurement
+        state: "{{ states('input_number.wohnzimmer_vk_bin_30') | float(0) }}"
+
+      - name: "Wohnzimmer VK Sensor 30-40%"  # DEPLOY
+        unique_id: lia_wohnzimmer_vk_sensor_40  # DEPLOY
+        unit_of_measurement: "°C/h"
+        state_class: measurement
+        state: "{{ states('input_number.wohnzimmer_vk_bin_40') | float(0) }}"
+
+      - name: "Wohnzimmer VK Sensor 40-50%"  # DEPLOY
+        unique_id: lia_wohnzimmer_vk_sensor_50  # DEPLOY
+        unit_of_measurement: "°C/h"
+        state_class: measurement
+        state: "{{ states('input_number.wohnzimmer_vk_bin_50') | float(0) }}"
+
+      - name: "Wohnzimmer VK Sensor 50-60%"  # DEPLOY
+        unique_id: lia_wohnzimmer_vk_sensor_60  # DEPLOY
+        unit_of_measurement: "°C/h"
+        state_class: measurement
+        state: "{{ states('input_number.wohnzimmer_vk_bin_60') | float(0) }}"
+
+      - name: "Wohnzimmer VK Sensor 60-70%"  # DEPLOY
+        unique_id: lia_wohnzimmer_vk_sensor_70  # DEPLOY
+        unit_of_measurement: "°C/h"
+        state_class: measurement
+        state: "{{ states('input_number.wohnzimmer_vk_bin_70') | float(0) }}"
+
+      - name: "Wohnzimmer VK Sensor 70-80%"  # DEPLOY
+        unique_id: lia_wohnzimmer_vk_sensor_80  # DEPLOY
+        unit_of_measurement: "°C/h"
+        state_class: measurement
+        state: "{{ states('input_number.wohnzimmer_vk_bin_80') | float(0) }}"
+
+      - name: "Wohnzimmer VK Sensor 80-90%"  # DEPLOY
+        unique_id: lia_wohnzimmer_vk_sensor_90  # DEPLOY
+        unit_of_measurement: "°C/h"
+        state_class: measurement
+        state: "{{ states('input_number.wohnzimmer_vk_bin_90') | float(0) }}"
+
+      - name: "Wohnzimmer VK Sensor 90-100%"  # DEPLOY
+        unique_id: lia_wohnzimmer_vk_sensor_100  # DEPLOY
+        unit_of_measurement: "°C/h"
+        state_class: measurement
+        state: "{{ states('input_number.wohnzimmer_vk_bin_100') | float(0) }}"
+
+      # Characteristic summary: all bins in one sensor for dashboard display
+      # Kennlinien-Zusammenfassung: alle Bins in einem Sensor fuer Dashboard
+      - name: "Wohnzimmer Ventilkennlinie"  # DEPLOY
+        unique_id: lia_wohnzimmer_valve_curve  # DEPLOY
+        icon: mdi:chart-bell-curve-cumulative
+        state: "active"
+        attributes:
+          bin_10: "{{ states('input_number.wohnzimmer_vk_bin_10') | float(0) }}"  # DEPLOY
+          bin_20: "{{ states('input_number.wohnzimmer_vk_bin_20') | float(0) }}"  # DEPLOY
+          bin_30: "{{ states('input_number.wohnzimmer_vk_bin_30') | float(0) }}"  # DEPLOY
+          bin_40: "{{ states('input_number.wohnzimmer_vk_bin_40') | float(0) }}"  # DEPLOY
+          bin_50: "{{ states('input_number.wohnzimmer_vk_bin_50') | float(0) }}"  # DEPLOY
+          bin_60: "{{ states('input_number.wohnzimmer_vk_bin_60') | float(0) }}"  # DEPLOY
+          bin_70: "{{ states('input_number.wohnzimmer_vk_bin_70') | float(0) }}"  # DEPLOY
+          bin_80: "{{ states('input_number.wohnzimmer_vk_bin_80') | float(0) }}"  # DEPLOY
+          bin_90: "{{ states('input_number.wohnzimmer_vk_bin_90') | float(0) }}"  # DEPLOY
+          bin_100: "{{ states('input_number.wohnzimmer_vk_bin_100') | float(0) }}"  # DEPLOY
+
+# ── 7-day statistics per bin (root-level, platform-based sensors) ──────
+# ── 7-Tage Statistik pro Bin (Root-Level, platform-basierte Sensoren) ──
+sensor:
+  - platform: statistics
+    name: "Wohnzimmer VK 0-10% 7d"  # DEPLOY
+    entity_id: sensor.wohnzimmer_vk_sensor_0_10  # DEPLOY
+    state_characteristic: mean
+    sampling_size: 200
+    max_age:
+      days: 7
+
+  - platform: statistics
+    name: "Wohnzimmer VK 10-20% 7d"  # DEPLOY
+    entity_id: sensor.wohnzimmer_vk_sensor_10_20  # DEPLOY
+    state_characteristic: mean
+    sampling_size: 200
+    max_age:
+      days: 7
+
+  - platform: statistics
+    name: "Wohnzimmer VK 20-30% 7d"  # DEPLOY
+    entity_id: sensor.wohnzimmer_vk_sensor_20_30  # DEPLOY
+    state_characteristic: mean
+    sampling_size: 200
+    max_age:
+      days: 7
+
+  - platform: statistics
+    name: "Wohnzimmer VK 30-40% 7d"  # DEPLOY
+    entity_id: sensor.wohnzimmer_vk_sensor_30_40  # DEPLOY
+    state_characteristic: mean
+    sampling_size: 200
+    max_age:
+      days: 7
+
+  - platform: statistics
+    name: "Wohnzimmer VK 40-50% 7d"  # DEPLOY
+    entity_id: sensor.wohnzimmer_vk_sensor_40_50  # DEPLOY
+    state_characteristic: mean
+    sampling_size: 200
+    max_age:
+      days: 7
+
+  - platform: statistics
+    name: "Wohnzimmer VK 50-60% 7d"  # DEPLOY
+    entity_id: sensor.wohnzimmer_vk_sensor_50_60  # DEPLOY
+    state_characteristic: mean
+    sampling_size: 200
+    max_age:
+      days: 7
+
+  - platform: statistics
+    name: "Wohnzimmer VK 60-70% 7d"  # DEPLOY
+    entity_id: sensor.wohnzimmer_vk_sensor_60_70  # DEPLOY
+    state_characteristic: mean
+    sampling_size: 200
+    max_age:
+      days: 7
+
+  - platform: statistics
+    name: "Wohnzimmer VK 70-80% 7d"  # DEPLOY
+    entity_id: sensor.wohnzimmer_vk_sensor_70_80  # DEPLOY
+    state_characteristic: mean
+    sampling_size: 200
+    max_age:
+      days: 7
+
+  - platform: statistics
+    name: "Wohnzimmer VK 80-90% 7d"  # DEPLOY
+    entity_id: sensor.wohnzimmer_vk_sensor_80_90  # DEPLOY
+    state_characteristic: mean
+    sampling_size: 200
+    max_age:
+      days: 7
+
+  - platform: statistics
+    name: "Wohnzimmer VK 90-100% 7d"  # DEPLOY
+    entity_id: sensor.wohnzimmer_vk_sensor_90_100  # DEPLOY
+    state_characteristic: mean
+    sampling_size: 200
+    max_age:
+      days: 7
+
+# ── Automation: record heating rate per valve bin ──────────────────────
+# ── Automation: Heizrate pro Ventil-Bin aufzeichnen ────────────────────
+# INFO: Runs every 15 minutes. Only records when actively heating
+# and rate is positive. Writes to the matching valve bin input_number.
+automation:
+  - alias: "Wohnzimmer Ventilkennlinie erfassen"  # DEPLOY
+    id: lia_wohnzimmer_valve_characteristic  # DEPLOY
+    trigger:
+      - platform: time_pattern
+        minutes: "/15"
+    condition:
+      - condition: template
+        value_template: >-
+          {% set v = state_attr('climate.wohnzimmer', 'valve_position') %}
+          {% set rate = states('sensor.wohnzimmer_aufheizrate') | float(0) %}
+          {# DEPLOY: climate entity + heating rate sensor from thermal_inertia #}
+          {{ v is not none and v | float(0) > 0 and rate > 0.05 }}
+    action:
+      - action: input_number.set_value
+        target:
+          entity_id: >-
+            {% set v = state_attr('climate.wohnzimmer', 'valve_position') | float(0) %}
+            {# DEPLOY: climate entity + all bin input_numbers #}
+            {% if v <= 10 %}input_number.wohnzimmer_vk_bin_10
+            {% elif v <= 20 %}input_number.wohnzimmer_vk_bin_20
+            {% elif v <= 30 %}input_number.wohnzimmer_vk_bin_30
+            {% elif v <= 40 %}input_number.wohnzimmer_vk_bin_40
+            {% elif v <= 50 %}input_number.wohnzimmer_vk_bin_50
+            {% elif v <= 60 %}input_number.wohnzimmer_vk_bin_60
+            {% elif v <= 70 %}input_number.wohnzimmer_vk_bin_70
+            {% elif v <= 80 %}input_number.wohnzimmer_vk_bin_80
+            {% elif v <= 90 %}input_number.wohnzimmer_vk_bin_90
+            {% else %}input_number.wohnzimmer_vk_bin_100{% endif %}
+        data:
+          value: >-
+            {{ states('sensor.wohnzimmer_aufheizrate') | float(0) }}
+            {# DEPLOY: heating rate sensor from thermal_inertia #}

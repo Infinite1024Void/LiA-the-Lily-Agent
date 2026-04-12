@@ -1,0 +1,63 @@
+# INFO: LIA Muster — Taupunkt-Komfortzone
+# INFO: Domain: helper
+# INFO: Level: Infrastruktur
+# INFO: Pattern: Taupunkt → Komfortzone-Klassifikation (5 Stufen)
+# INFO: Prerequisite: Taupunkt-Sensor (helper_template_dewpoint.yaml)
+#
+# Comfort zones per ASHRAE / community standard:
+#   < 10.0°C  → Dry
+#   10.0-12.8°C → Pleasant
+#   12.8-15.5°C → Comfortable
+#   15.5-18.4°C → Sticky
+#   > 18.4°C  → Muggy
+#
+# Source: V5.0 Dew Point Climate Control (Node-RED Community)
+# No HACS dependency.
+# Komfortzonen nach ASHRAE / Community-Standard:
+#   < 10.0°C  → Trocken (Dry)
+#   10.0-12.8°C → Angenehm (Pleasant)
+#   12.8-15.5°C → Komfortabel (Comfortable)
+#   15.5-18.4°C → Schwuel (Sticky)
+#   > 18.4°C  → Drueckend (Muggy)
+#
+# Quelle: V5.0 Dew Point Climate Control (Node-RED Community)
+# Keine HACS-Dependency.
+
+template:
+  - sensor:
+      - name: "Wohnzimmer Komfortzone"  # DEPLOY: room name
+        unique_id: lia_04_wohnzimmer_comfort_zone  # DEPLOY: unique_id
+        icon: mdi:thermometer-lines
+        state: >-
+          {% set td = states('sensor.wohnzimmer_taupunkt') | float(none) %}
+          {# DEPLOY: dewpoint sensor entity (from helper_template_dewpoint) #}
+          {% if td is none %}
+            unavailable
+          {% elif td < 10.0 %}
+            Trocken
+          {% elif td < 12.8 %}
+            Angenehm
+          {% elif td < 15.5 %}
+            Komfortabel
+          {% elif td < 18.4 %}
+            Schwuel
+          {% else %}
+            Drueckend
+          {% endif %}
+        attributes:
+          dewpoint: "{{ states('sensor.wohnzimmer_taupunkt') | float(0) }}"
+          severity: >-
+            {% set td = states('sensor.wohnzimmer_taupunkt') | float(none) %}
+            {% if td is none %}unknown
+            {% elif td < 10.0 %}info
+            {% elif td < 15.5 %}ok
+            {% elif td < 18.4 %}warning
+            {% else %}critical{% endif %}
+          description: >-
+            {% set td = states('sensor.wohnzimmer_taupunkt') | float(none) %}
+            {% if td is none %}Keine Daten
+            {% elif td < 10.0 %}Heizungsluft, evtl. zu trocken fuer Schleimhaeute
+            {% elif td < 12.8 %}Ideal — angenehmes Raumklima
+            {% elif td < 15.5 %}Normal — leicht feucht, gut belueften
+            {% elif td < 18.4 %}Schwuel — Lueften wenn Aussen-Taupunkt niedriger
+            {% else %}Drueckend — dringend lueften oder entfeuchten{% endif %}

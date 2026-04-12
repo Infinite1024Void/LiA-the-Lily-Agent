@@ -1,0 +1,243 @@
+# INFO: LIA Muster — Home Assistant System-Gesundheit
+# INFO: Domain: system
+# INFO: Level: L0
+# INFO: Pattern: Taeglich + Sofort bei Critical → CPU/RAM/Disk/DB/Automation-Fehler pruefen
+# INFO: Prerequisite: System Monitor Integration (built-in), recorder (built-in)
+# INFO: Community-Equivalent: System Monitor Alerts, HA Health Check
+#
+# Checks:
+# Prueft:
+# - CPU > 80% (sustained 5 min)
+# - CPU > 80% (sustained 5 Min)
+# - RAM > 90%
+# - Disk > 90%
+# - DB > 5 GB (recorder database)
+# - Automation errors in the last 24h
+# - Automation-Fehler in den letzten 24h
+#
+# PREREQUISITE: System Monitor Integration muss konfiguriert sein:
+# system_monitor:
+#   resources:
+#     - type: processor_use
+#     - type: memory_use_percent
+#     - type: disk_use_percent
+#       arg: /config
+# (oder /root fuer HAOS)
+
+timer:
+  lia_ha_health_startup_wait:
+    duration: "00:01:00"  # DEPLOY: wait time after HA restart (sensors need time)
+    restore: false
+
+automation:
+  # ── Startup Health Check: start timer ─────────────────────────────
+  - id: lia_ha_health_startup
+    alias: "System — Startup Health Check"
+    description: "Startet Timer nach HA-Restart fuer Health Check"
+    mode: single
+    triggers:
+      - trigger: event
+        event_type: homeassistant_started
+    conditions: []
+    actions:
+      - action: timer.start
+        target:
+          entity_id: timer.lia_ha_health_startup_wait
+
+  # ── Startup Health Check: evaluate ────────────────────────────────
+  - id: lia_ha_health_startup_eval
+    alias: "System — Startup Health Auswertung"
+    description: "Prueft System-Gesundheit nachdem Startup-Timer abgelaufen"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: timer.lia_ha_health_startup_wait
+        from: active
+        to: idle
+    conditions: []
+    actions:
+      - variables:
+          cpu: "{{ states('sensor.processor_use') | float(none) }}"
+          ram: "{{ states('sensor.memory_use_percent') | float(none) }}"
+          disk: "{{ states('sensor.disk_use_percent') | float(none) }}"
+          has_issues: "{{ cpu is none or ram is none or disk is none or (cpu is not none and cpu > 80) or (ram is not none and ram > 90) or (disk is not none and disk > 90) }}"
+      - if:
+          - condition: template
+            value_template: "{{ has_issues }}"
+        then:
+          - action: persistent_notification.create
+            data:
+              title: "⚠️ Startup Health Check — Probleme"
+              message: >-
+                HA-Restart {{ now().strftime('%Y-%m-%d %H:%M') }}:
+                CPU: {{ cpu | default('unavailable') }}%,
+                RAM: {{ ram | default('unavailable') }}%,
+                Disk: {{ disk | default('unavailable') }}%
+              notification_id: lia_ha_health_startup
+
+  # ── Taeglicher Health Check ────────────────────────────────────────
+  - id: lia_ha_health_daily
+    alias: "System — Taeglicher Health Check"
+    description: "Prueft System-Gesundheit taeglich und meldet Probleme"
+    mode: single
+    triggers:
+      - trigger: time
+        at: "08:00:00"  # DEPLOY: Zeitpunkt fuer taeglichen Check
+    conditions: []
+    actions:
+      - variables:
+          cpu_raw: "{{ states('sensor.processor_use') }}"
+          ram_raw: "{{ states('sensor.memory_use_percent') }}"
+          # DEPLOY: disk sensor — HAOS: sensor.disk_use_percent_config oder _root
+          disk_raw: "{{ states('sensor.disk_use_percent') }}"
+          db_raw: "{{ states('sensor.recorder_db_size') }}"
+          # unavailable/unknown check: float(none) instead of float(0) — doesn't mask outages
+          # unavailable/unknown Check: float(none) statt float(0) — maskiert keine Ausfaelle
+          cpu: "{{ cpu_raw | float(none) }}"
+          ram: "{{ ram_raw | float(none) }}"
+          disk: "{{ disk_raw | float(none) }}"
+          db_size: "{{ db_raw | float(none) }}"
+          # DEPLOY: Schwellenwerte anpassen
+          cpu_warn: 80
+          ram_warn: 90
+          disk_warn: 90
+          db_warn: 5.0
+          # Automation-Fehler in letzten 24h (logbook query via states)
+          auto_errors: >-
+            {{ states.automation
+               | selectattr('attributes.last_triggered', 'defined')
+               | selectattr('state', 'eq', 'on')
+               | list | length }}
+          # INFO: Praezisere Zaehlung braucht logbook API.
+          # Hier: Anzahl fehlerhafter Automationen via last_triggered + current_state.
+          # DEPLOY: Fuer praezise Fehlerzaehlung ggf. counter-Helper oder system_log Integration nutzen.
+          issues: >-
+            {% set ns = namespace(problems=[]) %}
+            {% if cpu is none %}
+              {% set ns.problems = ns.problems + ['CPU: unavailable (' ~ cpu_raw ~ ')'] %}
+            {% elif cpu > cpu_warn %}
+              {% set ns.problems = ns.problems + ['CPU: ' ~ cpu ~ '% (>' ~ cpu_warn ~ '%)'] %}
+            {% endif %}
+            {% if ram is none %}
+              {% set ns.problems = ns.problems + ['RAM: unavailable (' ~ ram_raw ~ ')'] %}
+            {% elif ram > ram_warn %}
+              {% set ns.problems = ns.problems + ['RAM: ' ~ ram ~ '% (>' ~ ram_warn ~ '%)'] %}
+            {% endif %}
+            {% if disk is none %}
+              {% set ns.problems = ns.problems + ['Disk: unavailable (' ~ disk_raw ~ ')'] %}
+            {% elif disk > disk_warn %}
+              {% set ns.problems = ns.problems + ['Disk: ' ~ disk ~ '% (>' ~ disk_warn ~ '%)'] %}
+            {% endif %}
+            {% if db_size is none %}
+              {% set ns.problems = ns.problems + ['DB: unavailable (' ~ db_raw ~ ')'] %}
+            {% elif db_size > db_warn %}
+              {% set ns.problems = ns.problems + ['DB: ' ~ db_size ~ ' GB (>' ~ db_warn ~ ' GB)'] %}
+            {% endif %}
+            {{ ns.problems | join(', ') }}
+          has_issues: >-
+            {{ cpu is none or ram is none or disk is none or db_size is none
+               or (cpu is not none and cpu > cpu_warn)
+               or (ram is not none and ram > ram_warn)
+               or (disk is not none and disk > disk_warn)
+               or (db_size is not none and db_size > db_warn) }}
+      - choose:
+          - conditions:
+              - condition: template
+                value_template: "{{ has_issues }}"
+            sequence:
+              - action: persistent_notification.create
+                data:
+                  title: "⚠️ HA Health Check — Probleme"
+                  message: >-
+                    Taeglicher Check {{ now().strftime('%Y-%m-%d %H:%M') }}:
+                    {{ issues }}
+                  notification_id: lia_ha_health
+              - action: notify.mobile_app_andy  # DEPLOY: notification target
+                data:
+                  title: "⚠️ HA Health Check"
+                  message: "{{ issues }}"
+        default:
+          - action: persistent_notification.create
+            data:
+              title: "✅ HA Health Check — OK"
+              message: >-
+                {{ now().strftime('%Y-%m-%d %H:%M') }} —
+                CPU: {{ cpu }}%, RAM: {{ ram }}%, Disk: {{ disk }}%,
+                DB: {{ db_size }} GB — alles im gruenen Bereich.
+              notification_id: lia_ha_health
+
+  # ── Sofort-Alert: CPU sustained hoch ───────────────────────────────
+  - id: lia_ha_health_cpu_critical
+    alias: "System — CPU Critical Alert"
+    description: "Sofort-Alert wenn CPU > 80% fuer 5 Minuten"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.processor_use  # DEPLOY: CPU sensor
+        above: 80  # DEPLOY: CPU threshold
+        for:
+          minutes: 5
+    conditions: []
+    actions:
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "🔥 CPU Dauerlast"
+          message: >-
+            CPU bei {{ states('sensor.processor_use') }}% seit 5+ Minuten.
+            Moegliche Ursachen: Addon haengt, Integration-Loop, DB-Vacuum.
+          data:
+            priority: high
+            ttl: 0
+
+  # ── Sofort-Alert: Disk fast voll ───────────────────────────────────
+  - id: lia_ha_health_disk_critical
+    alias: "System — Disk Critical Alert"
+    description: "Sofort-Alert wenn Disk > 90%"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.disk_use_percent  # DEPLOY: disk sensor
+        above: 90  # DEPLOY: disk threshold
+    conditions: []
+    actions:
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "💾 Disk fast voll"
+          message: >-
+            Festplatte bei {{ states('sensor.disk_use_percent') }}%!
+            Aktion: Alte Backups loeschen, Recorder purge, Logfiles pruefen.
+          data:
+            priority: high
+            ttl: 0
+      - action: persistent_notification.create
+        data:
+          title: "🚨 Disk fast voll — {{ states('sensor.disk_use_percent') }}%"
+          message: >-
+            Sofortmassnahmen:
+            1. Entwicklertools → Recorder → Purge
+            2. Alte Backups loeschen
+            3. Add-on Logs pruefen
+          notification_id: lia_ha_health_disk
+
+  # ── Sofort-Alert: RAM fast voll ────────────────────────────────────
+  - id: lia_ha_health_ram_critical
+    alias: "System — RAM Critical Alert"
+    description: "Sofort-Alert wenn RAM > 90% fuer 10 Minuten"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.memory_use_percent  # DEPLOY: RAM sensor
+        above: 90  # DEPLOY: RAM threshold
+        for:
+          minutes: 10
+    conditions: []
+    actions:
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "🧠 RAM fast voll"
+          message: >-
+            RAM bei {{ states('sensor.memory_use_percent') }}% seit 10+ Minuten.
+            Moegliche Ursachen: Memory Leak in Addon/Integration, zu viele Entities.
+          data:
+            priority: high
+            ttl: 0

@@ -1,0 +1,241 @@
+# INFO: LIA Muster — Sensor-Watchdog (Multi-Sensor Health Monitor)
+# INFO: Domain: system
+# INFO: Level: L0 (stateless)
+# INFO: Pattern: Sensor unavailable > 30min → Warning. 3+ offline → Critical.
+# INFO: FSM-Standard: v1.1 (AP-27 Degraded, AP-29 Single-Sensor-Dependency)
+# INFO: Prerequisite: Any sensor entities (Claude fills list from lia scan)
+#
+# Monitors ALL critical sensors of a room/area.
+# Ueberwacht ALLE kritischen Sensoren eines Raums/Bereichs.
+# Distinguishes between short outages (Zigbee rejoin, HA restart)
+# Unterscheidet zwischen kurzen Ausfaellen (Zigbee-Rejoin, HA-Restart)
+# and real problems (battery dead, mesh issue, device defective).
+# und echten Problemen (Batterie leer, Mesh-Problem, Geraet defekt).
+#
+# 3 levels:
+# 3 Stufen:
+#   1. Single sensor offline > 30min → Warning (persistent_notification)
+#   1. Einzelner Sensor offline > 30min → Warning (persistent_notification)
+#   2. 3+ sensors offline → Critical (Mobile Push + persistent)
+#   2. 3+ Sensoren offline → Critical (Mobile Push + persistent)
+#   3. Sensor comes back → Clear Notification
+#   3. Sensor kommt zurueck → Clear Notification
+
+# ── Template-Sensoren: System Health ────────────────────────────────
+template:
+  - sensor:
+      - name: "LIA System Health"
+        unique_id: lia_system_health
+        state: >-
+          {% set monitored = [
+            'sensor.wohnzimmer_temperatur',
+            'sensor.bad_temperatur',
+            'sensor.aussen_temperatur',
+            'binary_sensor.haustuer',
+            'binary_sensor.wohnzimmer_fenster',
+            'binary_sensor.wohnzimmer_motion'
+          ] %}
+          {# DEPLOY: Claude fuellt alle kritischen Sensoren aus lia scan #}
+          {% set offline = monitored
+            | select('is_state', 'unavailable')
+            | list %}
+          {% set unknown = monitored
+            | select('is_state', 'unknown')
+            | list %}
+          {% set failed = (offline + unknown) | count %}
+          {% if failed >= 3 %}critical
+          {% elif failed >= 1 %}warning
+          {% else %}healthy{% endif %}
+        attributes:
+          offline_sensors: >-
+            {% set monitored = [
+              'sensor.wohnzimmer_temperatur',
+              'sensor.bad_temperatur',
+              'sensor.aussen_temperatur',
+              'binary_sensor.haustuer',
+              'binary_sensor.wohnzimmer_fenster',
+              'binary_sensor.wohnzimmer_motion'
+            ] %}
+            {# DEPLOY: same list as above #}
+            {{ (monitored | select('is_state', 'unavailable') | list
+                + monitored | select('is_state', 'unknown') | list) }}
+          offline_count: >-
+            {% set monitored = [
+              'sensor.wohnzimmer_temperatur',
+              'sensor.bad_temperatur',
+              'sensor.aussen_temperatur',
+              'binary_sensor.haustuer',
+              'binary_sensor.wohnzimmer_fenster',
+              'binary_sensor.wohnzimmer_motion'
+            ] %}
+            {# DEPLOY: same list as above #}
+            {{ (monitored | select('is_state', 'unavailable') | list
+                + monitored | select('is_state', 'unknown') | list) | count }}
+          total_monitored: >-
+            {% set monitored = [
+              'sensor.wohnzimmer_temperatur',
+              'sensor.bad_temperatur',
+              'sensor.aussen_temperatur',
+              'binary_sensor.haustuer',
+              'binary_sensor.wohnzimmer_fenster',
+              'binary_sensor.wohnzimmer_motion'
+            ] %}
+            {{ monitored | count }}
+
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  # ═══════ Single sensor offline > 30min ═══════
+  # ═══════ Einzelner Sensor offline > 30min ═══════
+  - id: lia_sensor_offline_warning
+    alias: "LIA — Sensor offline Warnung"
+    description: "Warnung wenn ein Sensor laenger als 30min unavailable ist"
+    mode: parallel
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id:
+          - sensor.wohnzimmer_temperatur
+          - sensor.bad_temperatur
+          - sensor.aussen_temperatur
+          - binary_sensor.haustuer
+          - binary_sensor.wohnzimmer_fenster
+          - binary_sensor.wohnzimmer_motion
+          # DEPLOY: Claude fuellt aus lia scan
+        to: unavailable
+        for: "00:30:00"
+        not_from:
+          - unavailable  # Don't re-trigger if already unavailable
+          # Nicht re-triggern wenn schon unavailable war
+    conditions: []
+    actions:
+      - action: persistent_notification.create
+        data:
+          title: "⚠️ Sensor offline: {{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }}"
+          message: >-
+            {{ trigger.entity_id }} ist seit 30+ Minuten offline.
+
+            Moegliche Ursachen:
+            - Batterie leer
+            - Zigbee/Z-Wave Mesh-Problem
+            - Geraet defekt oder ausser Reichweite
+            - Integration getrennt
+
+            Pruefen: Einstellungen → Geraete & Dienste → {{ trigger.entity_id.split('.')[0] }}
+          notification_id: "lia_sensor_offline_{{ trigger.entity_id | replace('.', '_') }}"
+
+  # ═══════ Sensor comes back → All clear ═══════
+  # ═══════ Sensor kommt zurueck → Entwarnung ═══════
+  - id: lia_sensor_back_online
+    alias: "LIA — Sensor zurueck online"
+    description: "Entwarnung wenn Sensor wieder verfuegbar"
+    mode: parallel
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id:
+          - sensor.wohnzimmer_temperatur
+          - sensor.bad_temperatur
+          - sensor.aussen_temperatur
+          - binary_sensor.haustuer
+          - binary_sensor.wohnzimmer_fenster
+          - binary_sensor.wohnzimmer_motion
+          # DEPLOY: same list
+        from: unavailable
+        not_from: []  # Override: hier wollen wir von unavailable triggern
+    conditions: []
+    actions:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "lia_sensor_offline_{{ trigger.entity_id | replace('.', '_') }}"
+
+  # ═══════ System Critical: 3+ sensors offline ═══════
+  # ═══════ System Critical: 3+ Sensoren offline ═══════
+  - id: lia_system_critical
+    alias: "LIA — System Critical"
+    description: "Alarm wenn 3+ Sensoren gleichzeitig offline"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: sensor.lia_system_health
+        to: critical
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - action: persistent_notification.create
+        data:
+          title: "🚨 System: Mehrere Sensoren offline!"
+          message: >-
+            {{ state_attr('sensor.lia_system_health', 'offline_count') | default(0, true) }}
+            von {{ state_attr('sensor.lia_system_health', 'total_monitored') | default(0, true) }}
+            ueberwachten Sensoren sind offline:
+
+            {{ state_attr('sensor.lia_system_health', 'offline_sensors') | default([], true) | join('\n') }}
+
+            Moegliche Ursachen:
+            - Zigbee-Coordinator Neustart
+            - Stromausfall an einem Bereich
+            - HA-Integration getrennt
+
+            ACHTUNG: FSMs laufen im Degraded-Modus!
+          notification_id: lia_system_critical
+      # OPTIONAL: Mobile Push
+      # - action: notify.mobile_app_andy  # DEPLOY: notification target
+      #   data:
+      #     title: "🚨 Smart Home: System-Problem"
+      #     message: >-
+      #       {{ state_attr('sensor.lia_system_health', 'offline_count') }} Sensoren offline.
+      #       FSMs eingeschraenkt. Bitte pruefen.
+      #     data:
+      #       priority: high
+      #       ttl: 0
+
+  # ═══════ System Recovery: Back to healthy ═══════
+  # ═══════ System Recovery: Zurueck auf healthy ═══════
+  - id: lia_system_recovery
+    alias: "LIA — System Recovery"
+    description: "Entwarnung wenn System wieder healthy"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: sensor.lia_system_health
+        to: healthy
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: lia_system_critical
+
+  # ═══════ HA restart: Quick check after 5min ═══════
+  # ═══════ HA-Restart: Quick-Check nach 5min ═══════
+  - id: lia_system_post_restart_check
+    alias: "LIA — Post-Restart Health Check"
+    description: "Nach HA-Restart: 5min warten, dann Sensor-Status pruefen"
+    mode: single
+    triggers:
+      - trigger: event
+        event_type: homeassistant_started
+    conditions: []
+    actions:
+      # Wait 5 minutes until all integrations are connected
+      # 5 Minuten warten bis alle Integrationen verbunden sind
+      - delay: "00:05:00"
+      - condition: state
+        entity_id: sensor.lia_system_health
+        state: critical
+      - action: persistent_notification.create
+        data:
+          title: "⚠️ Post-Restart: Sensoren noch offline"
+          message: >-
+            5 Minuten nach HA-Restart sind noch
+            {{ state_attr('sensor.lia_system_health', 'offline_count') }} Sensoren offline:
+
+            {{ state_attr('sensor.lia_system_health', 'offline_sensors') | join(', ') }}
+
+            Falls diese Sensoren nicht zurueckkommen: Zigbee-Coordinator
+            und betroffene Integrationen pruefen.
+          notification_id: lia_post_restart_check

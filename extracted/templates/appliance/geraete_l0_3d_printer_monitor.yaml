@@ -1,0 +1,191 @@
+# INFO: LIA Muster — 3D-Drucker Ueberwachung
+# INFO: Domain: geraete
+# INFO: Level: L0
+# INFO: Pattern: Drucker-State → Notifications bei Fertig/Fehler/Filament-Ende
+# INFO: Prerequisite: 3D-Drucker HA-Integration (Bambu Lab, Octoprint, Moonraker/Klipper)
+# INFO: Community-Equivalent: Bambu Lab Monitor, OctoPrint Notifications
+#
+# Supported integrations:
+# Unterstuetzte Integrationen:
+# - Bambu Lab (HACS): sensor.bambu_print_status, sensor.bambu_print_progress
+# - OctoPrint: sensor.octoprint_current_state, sensor.octoprint_job_percentage
+# - Moonraker (Klipper): sensor.klipper_print_status, sensor.klipper_progress
+#
+# DEPLOY: Entity-IDs an eigene Integration anpassen.
+# Die Defaults verwenden Bambu Lab HACS-Integration.
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_boolean:
+  lia_3d_printer_monitor_aktiv:
+    name: "3D-Drucker Monitor aktiv"
+    icon: mdi:printer-3d
+
+# ── Automation: Print finished ───────────────────────────────────────
+# ── Automation: Druck fertig ─────────────────────────────────────────
+automation:
+  - id: lia_3d_printer_finished
+    alias: "3D-Drucker — Druck fertig"
+    description: "Notification wenn 3D-Druck abgeschlossen"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: sensor.bambu_print_status  # DEPLOY: print status sensor
+        to: "finish"  # DEPLOY: finish state string (Bambu: "finish", Octoprint: "Operational", Klipper: "complete")
+        not_from:
+          - unavailable
+          - unknown
+        for:
+          seconds: 30  # INFO: Debounce gegen Status-Flackern
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_3d_printer_monitor_aktiv
+        state: "on"
+    actions:
+      - action: persistent_notification.create
+        data:
+          title: "✅ 3D-Druck fertig"
+          message: >-
+            Druck abgeschlossen!
+            Modell: {{ state_attr('sensor.bambu_print_status', 'gcode_file') | default('Unbekannt', true) }}
+            Dauer: {{ state_attr('sensor.bambu_print_status', 'print_duration') | default('N/A', true) }}
+          notification_id: lia_3d_printer
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "✅ 3D-Druck fertig"
+          message: >-
+            Druck abgeschlossen — bitte Druckbett leeren.
+            {{ state_attr('sensor.bambu_print_status', 'gcode_file') | default('', true) }}
+
+  # ── Automation: Print error ────────────────────────────────────────
+  # ── Automation: Druck-Fehler ───────────────────────────────────────
+  - id: lia_3d_printer_error
+    alias: "3D-Drucker — Fehler erkannt"
+    description: "Sofort-Notification bei Druckfehler"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: sensor.bambu_print_status  # DEPLOY: print status sensor
+        to: "failed"  # DEPLOY: error state string (Bambu: "failed", Octoprint: "Error", Klipper: "error")
+        not_from:
+          - unavailable
+          - unknown
+        for:
+          seconds: 30  # INFO: Debounce gegen Status-Flackern
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_3d_printer_monitor_aktiv
+        state: "on"
+    actions:
+      - action: persistent_notification.create
+        data:
+          title: "🚨 3D-Druck Fehler"
+          message: >-
+            Druck fehlgeschlagen!
+            Status: {{ states('sensor.bambu_print_status') }}
+            Fortschritt: {{ states('sensor.bambu_print_progress') | default('?', true) }}%
+          notification_id: lia_3d_printer
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "🚨 3D-Druck Fehler"
+          message: >-
+            Drucker meldet Fehler — bitte pruefen!
+            Fortschritt war {{ states('sensor.bambu_print_progress') | default('?', true) }}%
+          data:
+            priority: high
+            ttl: 0
+
+  # ── Automation: Filament runout (paused by AMS/sensor) ─────────────
+  # ── Automation: Filament-Ende (pausiert durch AMS/Sensor) ───────────
+  - id: lia_3d_printer_filament_runout
+    alias: "3D-Drucker — Filament leer"
+    description: "Notification bei Filament-Ende (Druck pausiert durch AMS)"
+    mode: single
+    triggers:
+      # Bambu Lab: AMS reports filament change
+      # Bambu Lab: AMS meldet Filament-Wechsel
+      - trigger: state
+        entity_id: sensor.bambu_print_status  # DEPLOY: print status sensor
+        to: "pause"  # DEPLOY: pause state (Bambu: "pause" bei Filament-Wechsel)
+        from: "running"
+        not_from:
+          - unavailable
+          - unknown
+        id: filament_pause
+        for:
+          seconds: 30  # INFO: 30s Debounce gegen Status-Flackern
+      # OPTIONAL: Filament sensor (some printers have binary_sensor)
+      # OPTIONAL: Filament-Sensor (manche Drucker haben binary_sensor)
+      # - trigger: state
+      #   entity_id: binary_sensor.bambu_filament  # DEPLOY: filament sensor
+      #   to: "off"
+      #   not_from: [unavailable, unknown]
+      #   id: filament_out
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_3d_printer_monitor_aktiv
+        state: "on"
+    actions:
+      - action: persistent_notification.create
+        data:
+          title: "⚠️ 3D-Drucker pausiert — Filament"
+          message: >-
+            Druck pausiert — Filament leer oder Wechsel noetig (AMS).
+            Fortschritt: {{ states('sensor.bambu_print_progress') | default('?', true) }}%
+          notification_id: lia_3d_printer
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "⚠️ Filament leer"
+          message: "Bitte Filament pruefen — Druck bei {{ states('sensor.bambu_print_progress') | default('?', true) }}% pausiert"
+
+  # ── Automation: Manually paused ────────────────────────────────────
+  # ── Automation: Manuell pausiert ───────────────────────────────────
+  - id: lia_3d_printer_manual_pause
+    alias: "3D-Drucker — Manuell pausiert"
+    description: "Info-Notification bei manuellem Pause (nicht Filament)"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: sensor.bambu_print_status  # DEPLOY: print status sensor
+        to: "pause"
+        not_from:
+          - unavailable
+          - unknown
+          - running  # INFO: running→pause = Filament (eigene Automation)
+        for:
+          seconds: 30  # INFO: 30s Debounce gegen Status-Flackern
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_3d_printer_monitor_aktiv
+        state: "on"
+    actions:
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "⏸️ 3D-Drucker pausiert"
+          message: "Druck manuell pausiert bei {{ states('sensor.bambu_print_progress') | default('?', true) }}%"
+
+  # ── Automation: Print started (info) ───────────────────────────────
+  # ── Automation: Druck gestartet (Info) ─────────────────────────────
+  - id: lia_3d_printer_started
+    alias: "3D-Drucker — Druck gestartet"
+    description: "Info-Notification wenn neuer Druck beginnt"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: sensor.bambu_print_status  # DEPLOY: print status sensor
+        to: "running"  # DEPLOY: running state (Bambu: "running", Octoprint: "Printing", Klipper: "printing")
+        not_from:
+          - unavailable
+          - unknown
+        for:
+          seconds: 30  # INFO: Debounce gegen Status-Flackern
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_3d_printer_monitor_aktiv
+        state: "on"
+    actions:
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "🖨️ 3D-Druck gestartet"
+          message: >-
+            {{ state_attr('sensor.bambu_print_status', 'gcode_file') | default('Neuer Druck', true) }}
+            gestartet.

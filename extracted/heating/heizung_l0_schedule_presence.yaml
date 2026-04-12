@@ -1,0 +1,93 @@
+# INFO: LIA Muster — Heizung nach Zeitplan + Anwesenheit
+# INFO: Domain: heizung
+# INFO: Level: L0
+# INFO: Community-Equivalent: Advanced Heating Control (panhans, 364k Views) — vereinfacht
+# INFO: Pattern: Schedule → Comfort/Eco + Person home/away override
+# INFO: Prerequisite: climate entity, schedule helper, person entity
+#
+# Simple heating control: schedule determines Comfort/Eco,
+# Einfache Heizungssteuerung: Zeitplan bestimmt Comfort/Eco,
+# absence overrides with away temperature.
+# Abwesenheit ueberschreibt mit Away-Temperatur.
+# No FSM — pure trigger-based control.
+# Kein FSM — reine Trigger-basierte Steuerung.
+
+automation:
+  - id: lia_05_bad_heizung_schedule  # DEPLOY: lia_XX_RAUM_heizung_schedule
+    alias: "05 Bad — Heizung Zeitplan"
+    description: "Heizung nach Zeitplan: Schedule an=Comfort, Schedule aus=Eco"
+    mode: restart
+    triggers:
+      # Schedule changes
+      # Schedule wechselt
+      - trigger: state
+        entity_id: schedule.heizung_bad  # DEPLOY: schedule entity
+        not_from:
+          - unavailable
+          - unknown
+      # Person arrives/leaves
+      # Person kommt/geht
+      - trigger: state
+        entity_id: person.andy  # DEPLOY: person entity (or group)
+        not_from:
+          - unavailable
+          - unknown
+      # HA-Restart
+      - trigger: homeassistant
+        event: start
+    conditions: []
+    actions:
+      - variables:
+          schedule_on: "{{ is_state('schedule.heizung_bad', 'on') }}"
+          # DEPLOY: schedule entity
+          person_home: "{{ is_state('person.andy', 'home') }}"
+          # DEPLOY: person entity
+          temp_comfort: 21.0  # DEPLOY: comfort temperature
+          temp_eco: 17.0      # DEPLOY: eco temperature
+          temp_away: 15.0     # DEPLOY: away temperature
+          temp_frost: 5.0     # INFO: frost protection, nicht aendern
+      - choose:
+          # ── Nobody home → Away ────────────────────────
+          # ── Niemand zu Hause → Away ─────────────────
+          - conditions:
+              - condition: template
+                value_template: "{{ not person_home }}"
+            sequence:
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung  # DEPLOY: climate entity
+                data:
+                  temperature: "{{ temp_away }}"
+
+          # ── Schedule ON + at home → Comfort ──────────
+          # ── Schedule AN + zu Hause → Comfort ───────
+          - conditions:
+              - condition: template
+                value_template: "{{ schedule_on and person_home }}"
+            sequence:
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung  # DEPLOY: climate entity
+                data:
+                  temperature: "{{ temp_comfort }}"
+
+          # ── Schedule OFF + at home → Eco ─────────────
+          # ── Schedule AUS + zu Hause → Eco ──────────
+          - conditions:
+              - condition: template
+                value_template: "{{ not schedule_on and person_home }}"
+            sequence:
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung  # DEPLOY: climate entity
+                data:
+                  temperature: "{{ temp_eco }}"
+
+        # ── Default: Frost protection ──────────────
+        # ── Default: Frost ──────────────────────────
+        default:
+          - action: climate.set_temperature
+            target:
+              entity_id: climate.bad_heizung  # DEPLOY: climate entity
+            data:
+              temperature: "{{ temp_frost }}"

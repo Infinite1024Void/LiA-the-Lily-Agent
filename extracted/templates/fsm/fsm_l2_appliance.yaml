@@ -1,0 +1,252 @@
+# fsm_l2_appliance.yaml
+# FSM L2 — Geraete-Zustandsautomat (Waschmaschine/Trockner/Spuelmaschine)
+# lily-agent
+#
+# Erweitert l1_appliance_monitor.yaml um:
+#   + trigger.id + choose Uebergangstabelle (FSM-Standard-Pattern)
+#   + PAUSED State (Mid-Cycle-Pause mit eigenem Timer)
+#   + Laufzeit-Tracking via Timer
+#   + HA-Restart-Recovery (D-07)
+#   + Single-Automation statt 6 Einzel-Automationen
+#
+# States:
+#   IDLE      → Standby, Strom auf Standby-Niveau
+#   RUNNING   → Geraet laeuft aktiv
+#   PAUSED    → Mid-Cycle-Pause (Waschmaschine: zwischen Waschen+Schleudern)
+#   FINISHING → Strom unter Schwelle, Countdown laeuft
+#   DONE      → Fertig, Nutzer muss entladen
+#
+# ANPASSEN:
+#   XX         → Geraetekuerzel (wama, trockner, spuelm)
+#   DEVICE     → Geraetename (Waschmaschine, Trockner, Spuelmaschine)
+#   <power_sensor>      → sensor.XX_power (Shelly/Tasmota/etc.)
+#   start_watts         → Watt ab "laeuft" (typisch: 10)
+#   idle_watts          → Watt ab "Standby" (typisch: 3-5)
+#   pause_minutes       → Max. Pause bis "wirklich fertig" (typisch: 8)
+#   finish_minutes      → Countdown nach letztem Strom-Abfall (typisch: 3)
+#   <notify_service>    → notify.mobile_app_XXX
+#
+# Typische Werte messen! → lia energy-check oder Shelly-Verlauf.
+# smarthomelily | GNU GPL v3
+
+# ── Helpers ──────────────────────────────────────────────────────
+
+input_select:
+  fsm_XX_state:
+    name: "DEVICE Status"
+    icon: mdi:washing-machine
+    options:
+      - IDLE
+      - RUNNING
+      - PAUSED
+      - FINISHING
+      - DONE
+    # KEIN initial: (AP-10)
+
+timer:
+  fsm_XX_pause:
+    name: "DEVICE Pause-Timer"
+    restore: true
+  fsm_XX_finish:
+    name: "DEVICE Finish-Timer"
+    restore: true
+
+# ── Automation ───────────────────────────────────────────────────
+
+automation:
+  - alias: "XX_DEVICE_FSM"
+    id: fsm_XX_device
+    description: "L2 FSM — DEVICE Zustandsautomat"
+    mode: queued
+    max: 10
+
+    triggers:
+      # Strom steigt ueber Start-Schwelle
+      - trigger: numeric_state
+        entity_id: sensor.<power_sensor>
+        above: start_watts
+        for: "00:00:30"
+        id: power_high
+
+      # Strom faellt unter Idle-Schwelle
+      - trigger: numeric_state
+        entity_id: sensor.<power_sensor>
+        below: idle_watts
+        for: "00:01:00"
+        id: power_low
+
+      # Pause-Timer abgelaufen
+      - trigger: state
+        entity_id: timer.fsm_XX_pause
+        from: active
+        to: idle
+        id: pause_expired
+
+      # Finish-Timer abgelaufen
+      - trigger: state
+        entity_id: timer.fsm_XX_finish
+        from: active
+        to: idle
+        id: finish_expired
+
+      # HA Restart Recovery
+      - trigger: event
+        event_type: homeassistant_started
+        id: ha_restart
+
+    actions:
+      - variables:
+          fsm: "{{ states('input_select.fsm_XX_state') }}"
+          pwr: "{{ states('sensor.<power_sensor>') }}"
+
+      # Guard: skip if power sensor is unavailable/unknown
+      - condition: template
+        value_template: "{{ pwr not in ['unavailable', 'unknown'] or trigger.id in ['pause_expired', 'finish_expired', 'ha_restart'] }}"
+
+      - choose:
+          # ── IDLE + power_high → RUNNING ───────────────────────
+          - conditions:
+              - condition: trigger
+                id: power_high
+              - condition: state
+                entity_id: input_select.fsm_XX_state
+                state: IDLE
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_state }
+                data: { option: RUNNING }
+
+          # ── RUNNING + power_low → PAUSED (Mid-Cycle?) ─────────
+          - conditions:
+              - condition: trigger
+                id: power_low
+              - condition: state
+                entity_id: input_select.fsm_XX_state
+                state: RUNNING
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_state }
+                data: { option: PAUSED }
+              - action: timer.cancel
+                target: { entity_id: timer.fsm_XX_pause }
+              - action: timer.start
+                target: { entity_id: timer.fsm_XX_pause }
+                data: { duration: "{{ (pause_minutes | int) * 60 }}" }
+
+          # ── PAUSED + power_high → RUNNING (Schleudern startet) ─
+          - conditions:
+              - condition: trigger
+                id: power_high
+              - condition: state
+                entity_id: input_select.fsm_XX_state
+                state: PAUSED
+            sequence:
+              - action: timer.cancel
+                target: { entity_id: timer.fsm_XX_pause }
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_state }
+                data: { option: RUNNING }
+
+          # ── PAUSED + pause_expired → FINISHING ─────────────────
+          # Kein neuer Strom-Anstieg → wirklich fertig bald
+          - conditions:
+              - condition: trigger
+                id: pause_expired
+              - condition: state
+                entity_id: input_select.fsm_XX_state
+                state: PAUSED
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_state }
+                data: { option: FINISHING }
+              - action: timer.cancel
+                target: { entity_id: timer.fsm_XX_finish }
+              - action: timer.start
+                target: { entity_id: timer.fsm_XX_finish }
+                data: { duration: "{{ (finish_minutes | int) * 60 }}" }
+
+          # ── FINISHING + power_high → RUNNING (Falschalarm) ────
+          - conditions:
+              - condition: trigger
+                id: power_high
+              - condition: state
+                entity_id: input_select.fsm_XX_state
+                state: FINISHING
+            sequence:
+              - action: timer.cancel
+                target: { entity_id: timer.fsm_XX_finish }
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_state }
+                data: { option: RUNNING }
+
+          # ── FINISHING + finish_expired → DONE ──────────────────
+          - conditions:
+              - condition: trigger
+                id: finish_expired
+              - condition: state
+                entity_id: input_select.fsm_XX_state
+                state: FINISHING
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_state }
+                data: { option: DONE }
+              - action: <notify_service>
+                data:
+                  title: "✅ DEVICE fertig"
+                  message: "DEVICE ist fertig!"
+
+          # ── DONE + power_low (langfristig) → IDLE ─────────────
+          - conditions:
+              - condition: trigger
+                id: power_low
+              - condition: state
+                entity_id: input_select.fsm_XX_state
+                state: DONE
+            sequence:
+              - action: input_select.select_option
+                target: { entity_id: input_select.fsm_XX_state }
+                data: { option: IDLE }
+
+          # ── HA Restart Recovery (D-07) ────────────────────────
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              - choose:
+                  # PAUSED: Timer war restore:true → pruefen ob expired
+                  - conditions: "{{ fsm == 'PAUSED' }}"
+                    sequence:
+                      - condition: state
+                        entity_id: timer.fsm_XX_pause
+                        state: idle
+                      # Timer already expired during restart → finish
+                      - action: input_select.select_option
+                        target: { entity_id: input_select.fsm_XX_state }
+                        data: { option: FINISHING }
+                      - action: timer.cancel
+                        target: { entity_id: timer.fsm_XX_finish }
+                      - action: timer.start
+                        target: { entity_id: timer.fsm_XX_finish }
+                        data: { duration: "{{ (finish_minutes | int) * 60 }}" }
+                  # FINISHING: pruefen ob Finish-Timer expired
+                  - conditions: "{{ fsm == 'FINISHING' }}"
+                    sequence:
+                      - condition: state
+                        entity_id: timer.fsm_XX_finish
+                        state: idle
+                      - action: input_select.select_option
+                        target: { entity_id: input_select.fsm_XX_state }
+                        data: { option: DONE }
+                      - action: <notify_service>
+                        data:
+                          title: "✅ DEVICE fertig (nach Restart)"
+                          message: "DEVICE war fertig waehrend HA-Restart."
+
+# ── Uebergangstabelle ───────────────────────────────────────────
+# | Zustand \ Event | power_high | power_low  | pause_exp  | finish_exp | ha_restart     |
+# |-----------------|------------|------------|------------|------------|----------------|
+# | IDLE            | → RUNNING  | ignore     | ignore     | ignore     | ignore         |
+# | RUNNING         | ignore     | → PAUSED   | ignore     | ignore     | ignore         |
+# | PAUSED          | → RUNNING  | ignore     | → FINISHING| ignore     | check pause    |
+# | FINISHING       | → RUNNING  | ignore     | ignore     | → DONE     | check finish   |
+# | DONE            | ignore     | → IDLE     | ignore     | ignore     | ignore         |

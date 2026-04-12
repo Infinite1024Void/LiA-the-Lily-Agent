@@ -1,0 +1,86 @@
+# INFO: LIA Muster — Stale Sensor Detector
+# INFO: Domain: system
+# INFO: Level: L0 (stateless)
+# INFO: FSM-Standard: v1.1 (AP-27 Degraded)
+# INFO: Pattern: Sensor "available" aber Wert seit > 24h unveraendert → vermutlich stuck
+# INFO: Prerequisite: sensor entities (temperature, humidity, etc.)
+#
+# Detects "silent" sensors:
+# Erkennt "stille" Sensoren:
+#   - Status: available (no unavailable alarm)
+#   - Status: available (kein unavailable-Alarm)
+#   - But: Value hasn't changed for 24+ hours
+#   - Aber: Wert hat sich seit 24+ Stunden nicht geaendert
+#   - → Sensor probably defective, detached, or battery contact loose
+#   - → Sensor vermutlich defekt, abgefallen oder Batterie-Kontakt wackelig
+#
+# Typical causes:
+# Typische Ursachen:
+#   - Zigbee sensor stopped transmitting (battery contact)
+#   - Zigbee-Sensor sendet nicht mehr (Batterie-Kontakt)
+#   - Sensor frozen on old value (firmware bug)
+#   - Sensor festgefroren auf altem Wert (Firmware-Bug)
+#   - Integration stopped polling
+#   - Integration hat aufgehoert zu pollen
+
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  - id: lia_stale_sensor_check
+    alias: "LIA — Stale Sensor Check"
+    description: "Taeglicher Check ob Sensoren sich noch aendern"
+    mode: single
+    triggers:
+      - trigger: time
+        at: "08:00:00"  # DEPLOY: daily check time
+    conditions: []
+    actions:
+      - variables:
+          stale_sensors: >-
+            {% set stale = namespace(items=[]) %}
+            {% set threshold_hours = 24  # DEPLOY: stale threshold in hours %}
+            {% set now_ts = as_timestamp(now()) %}
+            {% for state in states.sensor %}
+              {% if state.entity_id in [
+                'sensor.wohnzimmer_temperatur',
+                'sensor.bad_temperatur',
+                'sensor.kueche_temperatur',
+                'sensor.aussen_temperatur',
+                'sensor.wohnzimmer_luftfeuchtigkeit',
+                'sensor.bad_luftfeuchtigkeit'
+              ] %}
+              {# DEPLOY: Claude fuellt alle kritischen Sensoren ein #}
+                {% set age_h = (now_ts - as_timestamp(state.last_changed)) / 3600 %}
+                {% if age_h > threshold_hours
+                   and state.state not in ['unavailable', 'unknown'] %}
+                  {% set stale.items = stale.items + [{
+                    'entity': state.entity_id,
+                    'name': state.attributes.friendly_name | default(state.entity_id),
+                    'value': state.state,
+                    'hours': age_h | round(0)
+                  }] %}
+                {% endif %}
+              {% endif %}
+            {% endfor %}
+            {{ stale.items }}
+      - condition: template
+        value_template: "{{ stale_sensors | count > 0 }}"
+      - action: persistent_notification.create
+        data:
+          title: "⚠️ {{ stale_sensors | count }} Sensor(en) moeglicherweise stuck"
+          message: >-
+            Folgende Sensoren haben sich seit > 24h nicht geaendert:
+
+            {% for s in stale_sensors %}
+            • {{ s.name }}: {{ s.value }} (seit {{ s.hours }}h unveraendert)
+            {% endfor %}
+
+            Moegliche Ursachen:
+            - Batterie-Kontakt wackelig (Sensor sendet nicht)
+            - Firmware-Bug (Wert eingefroren)
+            - Integration pollt nicht mehr
+
+            Massnahmen:
+            1. Sensor manuell pruefen (Batterieklappe, LED)
+            2. Entity in HA pruefen (Entwicklerwerkzeuge → Zustaende)
+            3. Integration neustarten wenn noetig
+          notification_id: lia_stale_sensors

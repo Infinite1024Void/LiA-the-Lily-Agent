@@ -1,0 +1,37 @@
+# INFO: LIA Muster — FSM Debug-Sensor (fuer JEDE FSM)
+# INFO: Domain: helper / diagnose
+# INFO: Level: Infrastruktur
+# INFO: Pattern: Template-Sensor der FSM-Zustand + letzte Transition zeigt
+#
+# EVERY FSM should have this debug sensor.
+# Shows in dashboard: state, since when, last trigger, blocked?
+# Claude adds this sensor automatically when deploying ANY FSM.
+# JEDE FSM sollte diesen Debug-Sensor haben.
+# Zeigt im Dashboard: State, seit wann, letzter Trigger, blockiert?
+# Claude fuegt diesen Sensor beim Deploy JEDER FSM automatisch ein.
+
+template:
+  - sensor:
+      - name: "Bad Heizung FSM Debug"  # DEPLOY: RAUM + DOMAIN + " FSM Debug"
+        unique_id: lia_05_bad_heating_fsm_debug  # DEPLOY: unique_id
+        icon: mdi:bug-outline
+        state: "{{ states('input_select.lia_05_bad_heating_state') }}"
+        # DEPLOY: match the FSM's input_select entity
+        attributes:
+          since: >-
+            {{ states.input_select.lia_05_bad_heating_state.last_changed
+               | default(now()) | as_timestamp | timestamp_custom('%H:%M:%S') }}
+          duration_min: >-
+            {{ ((as_timestamp(now()) - as_timestamp(
+                 states.input_select.lia_05_bad_heating_state.last_changed
+                 | default(now()))) / 60) | round(0) }}
+          # DEPLOY: Pro Trigger-Entity ein Attribut
+          window: "{{ states('binary_sensor.bad_fenster') }}"
+          person: "{{ states('person.andy') }}"
+          schedule: "{{ states('schedule.heizung_bad') }}"
+          outdoor_temp: "{{ states('sensor.aussen_temperatur') }}"
+          boost_timer: "{{ states('timer.lia_05_bad_boost_timer') }}"
+          # INFO: Diese Attribute machen den FSM-Zustand transparent.
+          # Im Dashboard als Markdown-Card oder Entities-Card anzeigen.
+          pattern_version: "heizung_l1_radiator_fsm v1.0"  # DEPLOY: Claude setzt Pattern-Name + Version
+          # CG-Fix: pattern_version muss pro FSM angepasst werden

@@ -1,0 +1,5 @@
+# HmIP roller shutter scaffold
+packages:
+  lia_hmip_cover:
+    homeassistant:
+      customize: {}

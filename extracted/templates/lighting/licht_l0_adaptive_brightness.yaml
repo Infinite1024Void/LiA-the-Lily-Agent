@@ -1,0 +1,84 @@
+# INFO: LIA Muster — Adaptive Helligkeit nach Tageszeit
+# INFO: Domain: licht
+# INFO: Level: L0
+# INFO: Pattern: Licht einschalten → brightness_pct interpoliert nach Tageszeit
+# INFO: Prerequisite: light entity (ohne color_temp Support reicht)
+# INFO: Community-Equivalent: Einfache Alternative zu Circadian Lighting (ohne Kelvin)
+#
+# brightness_pct only — no Kelvin shift, no color_temp.
+# For lights that only support dimming (no White-Spectrum/CT).
+# Nur brightness_pct — kein Kelvin-Shift, kein color_temp.
+# Fuer Lampen die nur Dimmen koennen (kein White-Spectrum/CT).
+#
+# Kurve (DEPLOY: anpassen):
+# 06:00 → 30%  (Aufwachen, sanft)
+# 08:00 → 70%  (Morgen)
+# 12:00 → 100% (Mittag, volle Helligkeit)
+# 18:00 → 80%  (Abend, noch hell)
+# 21:00 → 40%  (Spaetabend)
+# 23:00 → 15%  (Nacht, minimal)
+# 00:00-06:00 → 10% (Tiefnacht)
+
+automation:
+  - id: lia_XX_RAUM_adaptive_brightness  # DEPLOY: lia_XX_RAUM_adaptive_brightness
+    alias: "XX RAUM — Adaptive Helligkeit"  # DEPLOY: room name
+    description: "Setzt Helligkeit nach Tageszeit beim Einschalten"
+    mode: restart
+    triggers:
+      # Light is turned on (manually or by another automation)
+      # Licht wird eingeschaltet (manuell oder durch andere Automation)
+      - trigger: state
+        entity_id: light.wohnzimmer_decke  # DEPLOY: light entity
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+        id: light_on
+      # Hourly readjustment (if light stays on)
+      # Stuendlich nachstellen (wenn Licht an bleibt)
+      - trigger: time_pattern
+        minutes: "0"
+        id: hourly
+    conditions:
+      # Light must be on
+      # Licht muss an sein
+      - condition: state
+        entity_id: light.wohnzimmer_decke  # DEPLOY: light entity
+        state: "on"
+    actions:
+      - variables:
+          hour: "{{ now().hour }}"
+          minute: "{{ now().minute }}"
+          time_float: "{{ hour + minute / 60.0 }}"
+          # Support points: [Hour, Brightness%]
+          # Linear interpolation between support points
+          # Stuetzpunkte: [Stunde, Brightness%]
+          # Lineare Interpolation zwischen Stuetzpunkten
+          brightness: >-
+            {% set points = [
+              (0, 10), (6, 10), (6, 30), (8, 70), (12, 100),
+              (18, 80), (21, 40), (23, 15), (24, 10)
+            ] %}
+            {% set t = time_float | float %}
+            {% set ns = namespace(result=10) %}
+            {% for i in range(points | length - 1) %}
+              {% set t0 = points[i][0] %}
+              {% set b0 = points[i][1] %}
+              {% set t1 = points[i+1][0] %}
+              {% set b1 = points[i+1][1] %}
+              {% if t >= t0 and t < t1 %}
+                {% if t1 == t0 %}
+                  {% set ns.result = b1 %}
+                {% else %}
+                  {% set ns.result = (b0 + (b1 - b0) * (t - t0) / (t1 - t0)) | round(0) %}
+                {% endif %}
+              {% endif %}
+            {% endfor %}
+            {{ ns.result | int }}
+      - action: light.turn_on
+        target:
+          entity_id: light.wohnzimmer_decke  # DEPLOY: light entity
+        data:
+          brightness_pct: "{{ brightness }}"
+          # INFO: Kein transition bei Einschalten (sofort gewuenschte Helligkeit)
+          # OPTIONAL: transition: 2  # sanftes Dimmen bei stuendlichem Update

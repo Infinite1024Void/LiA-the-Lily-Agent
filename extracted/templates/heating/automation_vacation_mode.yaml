@@ -1,0 +1,180 @@
+# INFO: LIA Muster — Urlaubs-Modus via Google Calendar
+# INFO: Domain: heizung / control / kalender
+# INFO: Level: Automation (Phase 2.5)
+# INFO: Prerequisite: Google Calendar Integration in HA,
+#       helper_predictive_leadtime deployed
+#
+# Reads Google Calendar events for vacation detection:
+# - Event title contains "Urlaub" or "Vacation" → heating to Eco/Frost
+# - Before return date: start heating with predictive lead time
+# - Supports multiple calendars (one per person)
+#
+# Liest Google Calendar Events fuer Urlaubserkennung:
+# - Event-Titel enthaelt "Urlaub" oder "Vacation" → Heizung auf Eco/Frost
+# - Vor Rueckkehrdatum: Heizung mit praediktiver Vorlaufzeit starten
+# - Unterstuetzt mehrere Kalender (einer pro Person)
+
+# ── Input helpers ──────────────────────────────────────────────────────
+input_boolean:
+  lia_vacation_mode:
+    name: "Urlaubs-Modus"
+    icon: mdi:airplane
+
+input_datetime:
+  lia_vacation_return:
+    name: "Urlaub Rueckkehr"
+    has_date: true
+    has_time: true
+    icon: mdi:airplane-landing
+
+input_number:
+  lia_vacation_frost_temp:
+    name: "Urlaub Frostschutz-Temperatur"
+    min: 5
+    max: 16
+    step: 0.5
+    unit_of_measurement: "°C"
+    icon: mdi:snowflake-thermometer
+    # INFO: Default frost protection during vacation.
+    # User can adjust. 12°C is a safe default for most homes.
+
+input_text:
+  lia_vacation_keywords:
+    name: "Urlaub Keywords"
+    icon: mdi:tag-text
+    # INFO: Comma-separated keywords to match in calendar events.
+    # Default: "Urlaub,Vacation,Holiday,Ferien"
+    # User can add custom keywords.
+
+# ── Template sensors ───────────────────────────────────────────────────
+template:
+  - sensor:
+      # Time until return (for preheat calculation)
+      # Zeit bis Rueckkehr (fuer Aufheiz-Berechnung)
+      - name: "Urlaub Rueckkehr in"
+        unique_id: lia_vacation_return_in
+        unit_of_measurement: "h"
+        icon: mdi:clock-end
+        state: >-
+          {% set ret = states('input_datetime.lia_vacation_return') %}
+          {% if is_state('input_boolean.lia_vacation_mode', 'on') and ret not in ['unknown', 'unavailable', ''] %}
+            {% set diff = as_datetime(ret) - now() %}
+            {% set hours = diff.total_seconds() / 3600 %}
+            {% if hours > 0 %}{{ hours | round(1) }}
+            {% else %}0{% endif %}
+          {% else %}unavailable{% endif %}
+
+      # Preheat trigger: should heating start warming up for return?
+      # Aufheiz-Trigger: soll Heizung fuer Rueckkehr aufwaermen?
+      - name: "Urlaub Aufheizen starten"
+        unique_id: lia_vacation_preheat_start
+        icon: mdi:radiator
+        state: >-
+          {% set return_h = states('sensor.urlaub_rueckkehr_in') | float(999) %}
+          {# Use the LONGEST lead time of all rooms as preheat trigger #}
+          {# Nutze die LAENGSTE Vorlaufzeit aller Raeume als Trigger #}
+          {% set max_lead_min = states('sensor.wohnzimmer_vorlaufzeit_praediktiv') | float(0) %}
+          {# DEPLOY: add max() over all room lead times #}
+          {% set max_lead_h = max_lead_min / 60 %}
+          {% if return_h <= max_lead_h and return_h >= 0 %}ja
+          {% else %}nein{% endif %}
+
+# ── Automations ────────────────────────────────────────────────────────
+automation:
+  # Calendar event starts → activate vacation mode
+  # Kalender-Event startet → Urlaubs-Modus aktivieren
+  - alias: "LIA Urlaub aktivieren"
+    id: lia_vacation_activate
+    trigger:
+      - platform: calendar
+        event: start
+        entity_id: calendar.andy  # DEPLOY: Google Calendar entity
+    condition:
+      - condition: template
+        value_template: >-
+          {% set title = trigger.calendar_event.summary | default('', true) | lower %}
+          {% set keywords = states('input_text.lia_vacation_keywords')
+             | default('Urlaub,Vacation,Holiday,Ferien', true) | lower %}
+          {% set kw_list = keywords.split(',') %}
+          {% for kw in kw_list %}
+            {% if kw | trim in title %}{{ true }}{% endif %}
+          {% endfor %}
+    action:
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.lia_vacation_mode
+      # Store return date from calendar event end
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: input_datetime.lia_vacation_return
+        data:
+          datetime: "{{ trigger.calendar_event.end }}"
+      # Set all rooms to frost protection
+      # DEPLOY: add all climate entities
+      - action: climate.set_temperature
+        target:
+          entity_id:
+            - climate.wohnzimmer  # DEPLOY
+        data:
+          temperature: >-
+            {{ states('input_number.lia_vacation_frost_temp') | float(12) }}
+
+  # Calendar event ends → deactivate vacation mode
+  # Kalender-Event endet → Urlaubs-Modus deaktivieren
+  - alias: "LIA Urlaub deaktivieren"
+    id: lia_vacation_deactivate
+    trigger:
+      - platform: calendar
+        event: end
+        entity_id: calendar.andy  # DEPLOY: Google Calendar entity
+    condition:
+      - condition: template
+        value_template: >-
+          {% set title = trigger.calendar_event.summary | default('', true) | lower %}
+          {% set keywords = states('input_text.lia_vacation_keywords')
+             | default('Urlaub,Vacation,Holiday,Ferien', true) | lower %}
+          {% set kw_list = keywords.split(',') %}
+          {% for kw in kw_list %}
+            {% if kw | trim in title %}{{ true }}{% endif %}
+          {% endfor %}
+      - condition: state
+        entity_id: input_boolean.lia_vacation_mode
+        state: "on"
+    action:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.lia_vacation_mode
+
+  # Preheat before return: start heating all rooms
+  # Aufheizen vor Rueckkehr: alle Raeume aufheizen
+  - alias: "LIA Urlaub Aufheizen vor Rueckkehr"
+    id: lia_vacation_preheat
+    trigger:
+      - platform: state
+        entity_id: sensor.urlaub_aufheizen_starten
+        to: "ja"
+        not_from:
+          - "unavailable"
+          - "unknown"
+    condition:
+      - condition: state
+        entity_id: input_boolean.lia_vacation_mode
+        state: "on"
+    action:
+      # Restore normal heating (schedule takes over)
+      # Normale Heizung wiederherstellen (Zeitplan uebernimmt)
+      # DEPLOY: add all climate entities + their comfort temperatures
+      - action: climate.set_temperature
+        target:
+          entity_id:
+            - climate.wohnzimmer  # DEPLOY
+        data:
+          temperature: >-
+            {{ states('input_number.lia_wohnzimmer_temp_comfort') | float(21) }}
+            {# DEPLOY: comfort temp input_number per room #}
+      - action: notify.persistent_notification
+        data:
+          title: "🏠 Heizung startet"
+          message: >-
+            Rückkehr in {{ states('sensor.urlaub_rueckkehr_in') | float(0) | round(1) }}h.
+            Heizung wird aufgewärmt.

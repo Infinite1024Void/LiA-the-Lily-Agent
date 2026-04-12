@@ -1,0 +1,76 @@
+# INFO: LIA Dashboard Card — Bewegungslicht FSM
+# INFO: Domain: licht
+# INFO: Prerequisite: licht_l2_motion_light_fsm.yaml deployed
+# INFO: Zeigt: FSM State, Cooldown-Timer, Lux-Wert, Override-Status
+
+type: grid
+columns: 1
+square: false
+cards:
+  # ── Title ───────────────────────────────────────────────────────────
+  # ── Titel ──────────────────────────────────────────────────────────
+  - type: markdown
+    content: "## Bewegungslicht"
+
+  # ── FSM State as Tile with color ────────────────────────────────────
+  # ── FSM State als Tile mit Farbe ───────────────────────────────────
+  - type: tile
+    entity: input_select.lia_05_bad_motion_light_state  # DEPLOY: match FSM helper
+    name: "Status"
+    color: >-
+      {% set s = states('input_select.lia_05_bad_motion_light_state') %}
+      {% if s == 'active' %}amber
+      {% elif s == 'cooldown' %}orange
+      {% elif s == 'manual_on' %}blue
+      {% elif s == 'manual_off' %}grey
+      {% else %}green{% endif %}
+    # INFO: HA Tile-Card unterstuetzt color als conditional nicht direkt.
+    # Alternative: state_color via card-mod oder mehrere conditional cards.
+
+  # ── Timer + Lux ────────────────────────────────────────────────────
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_select.lia_05_bad_motion_light_state  # DEPLOY
+        state: cooldown
+    card:
+      type: tile
+      entity: timer.lia_05_bad_motion_cooldown  # DEPLOY: match timer
+      name: "Cooldown"
+      icon: mdi:timer-sand
+
+  - type: conditional
+    conditions:
+      - condition: state
+        entity: input_select.lia_05_bad_motion_light_state  # DEPLOY
+        state_not: "off"
+    card:
+      type: tile
+      entity: timer.lia_05_bad_manual_override  # DEPLOY: match timer
+      name: "Override Timer"
+      icon: mdi:hand-back-right
+      visibility:
+        - condition: state
+          entity: input_select.lia_05_bad_motion_light_state  # DEPLOY
+          state: manual_on
+        - condition: state
+          entity: input_select.lia_05_bad_motion_light_state  # DEPLOY
+          state: manual_off
+
+  # ── Lux Sensor ─────────────────────────────────────────────────────
+  # ── Lux-Sensor ────────────────────────────────────────────────────
+  - type: tile
+    entity: sensor.bad_lux  # DEPLOY: lux sensor
+    name: "Helligkeit"
+    icon: mdi:brightness-6
+    color: >-
+      {% set lux = states('sensor.bad_lux') | float(0) %}
+      {% if lux < 40 %}orange
+      {% elif lux < 60 %}amber
+      {% else %}green{% endif %}
+
+  # ── Light Entity (On/Off Toggle) ──────────────────────────────────
+  # ── Licht-Entity (An/Aus Toggle) ──────────────────────────────────
+  - type: tile
+    entity: light.bad_decke  # DEPLOY: light entity
+    name: "Licht"

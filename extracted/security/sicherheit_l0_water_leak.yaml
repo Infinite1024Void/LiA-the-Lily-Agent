@@ -1,0 +1,74 @@
+# INFO: LIA Muster — Wasserleck Critical Alarm
+# INFO: Domain: sicherheit
+# INFO: Level: L0
+# INFO: Pattern: Leak sensor on → SOFORT → Critical Notification + Ventil zu
+# INFO: Prerequisite: binary_sensor mit device_class moisture
+#
+# Highest priority. No delay, no wait, no for.
+# iOS Focus bypass, Android high priority.
+# Hoechste Prioritaet. Kein delay, kein wait, kein for.
+# iOS Focus-Bypass, Android High Priority.
+
+automation:
+  - id: lia_wasserleck_alarm
+    alias: "Wasserleck — Critical Alarm"
+    description: "Sofortige Warnung + Ventilschluss bei Wasserleck"
+    mode: parallel
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id:
+          - binary_sensor.kueche_wasserleck    # DEPLOY: alle Leak-Sensoren
+          - binary_sensor.bad_wasserleck        # DEPLOY
+          - binary_sensor.keller_wasserleck     # DEPLOY
+          # DEPLOY: Claude fuegt alle Sensoren aus lia inventory hinzu
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      # 1. Immediate: Persistent notification (HA UI)
+      # 1. Sofort: Persistent Notification (HA UI)
+      - action: persistent_notification.create
+        data:
+          title: "🚨 WASSERLECK ERKANNT"
+          message: >-
+            {{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }}
+            hat Wasser erkannt! Sofort pruefen!
+            Raum: {{ area_name(trigger.entity_id) | default('Unbekannt') }}
+          notification_id: lia_water_leak
+
+      # 2. Mobile push (critical priority)
+      # 2. Mobile Push (Critical Priority)
+      # DEPLOY: notify service anpassen
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "🚨 WASSERLECK"
+          message: >-
+            {{ trigger.to_state.attributes.friendly_name }}
+            — {{ area_name(trigger.entity_id) | default('') }}
+          data:
+            # iOS: Focus-Bypass
+            push:
+              sound:
+                name: default
+                critical: 1
+                volume: 1.0
+            # Android: High Priority
+            priority: high
+            ttl: 0
+            channel: alarm_stream
+
+      # 3. OPTIONAL: Close main water valve (if available)
+      # 3. OPTIONAL: Hauptwasserventil schliessen (wenn vorhanden)
+      # - action: switch.turn_off
+      #   target:
+      #     entity_id: switch.hauptwasser_ventil  # DEPLOY: water valve entity
+
+      # 4. OPTIONAL: Notify all residents
+      # 4. OPTIONAL: Alle Bewohner benachrichtigen
+      # - action: notify.family  # DEPLOY: group notification
+      #   data:
+      #     title: "WASSERLECK"
+      #     message: "{{ trigger.to_state.attributes.friendly_name }} — sofort pruefen!"

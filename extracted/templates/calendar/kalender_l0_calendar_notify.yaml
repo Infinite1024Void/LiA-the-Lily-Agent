@@ -1,0 +1,39 @@
+# INFO: LIA Muster — Kalender-basierte Notification + Actions
+# INFO: Domain: kalender
+# INFO: Level: L0
+# INFO: Community-Equivalent: Calendar Notifications & Actions (Blacky, 105k Views)
+# INFO: Pattern: Calendar event start → filtered notification with optional actions
+# INFO: Prerequisite: calendar entity, mobile_app
+
+automation:
+  - id: lia_kalender_benachrichtigung
+    alias: "Kalender — Event-Benachrichtigung"
+    description: "Push bei Kalender-Events mit optionalem Offset"
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: calendar
+        entity_id: calendar.familie  # DEPLOY: calendar entity
+        event: start
+        offset: "-00:30:00"  # DEPLOY: notification offset (30min vorher)
+    conditions:
+      # OPTIONAL: Keyword-Filter (nur Events mit bestimmtem Tag)
+      # - condition: template
+      #   value_template: "{{ '@reminder' in trigger.calendar_event.summary | lower }}"
+      []
+    actions:
+      - action: notify.mobile_app_andy  # DEPLOY
+        data:
+          title: "📅 {{ trigger.calendar_event.summary }}"
+          message: >-
+            {% if trigger.calendar_event.description %}
+              {{ trigger.calendar_event.description }}
+            {% else %}
+              In 30 Minuten
+            {% endif %}
+          data:
+            actions:
+              - action: "LIA_CAL_OK"
+                title: "OK"
+              - action: "LIA_CAL_SNOOZE"
+                title: "Nochmal in 10min"

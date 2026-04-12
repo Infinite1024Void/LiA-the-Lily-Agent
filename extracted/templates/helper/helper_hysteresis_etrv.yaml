@@ -1,0 +1,169 @@
+# INFO: LIA Muster — eTRV Hysterese messen
+# INFO: Domain: helper / heizung / control
+# INFO: Level: Infrastruktur (Phase 1.2)
+# INFO: Prerequisite: climate entity with valve_position attribute
+#
+# Measures the switching hysteresis of each eTRV:
+# - At what delta (setpoint - actual) does the valve OPEN?
+# - At what delta does the valve CLOSE?
+# - How wide is the dead band?
+#
+# Misst die Schalthysterese jedes eTRV:
+# - Bei welchem Delta (Soll - Ist) oeffnet das Ventil?
+# - Bei welchem Delta schliesst es?
+# - Wie breit ist das Totband?
+#
+# Principle: Track valve state transitions (closed→open, open→closed)
+# and record the temperature delta at each transition point.
+# 7-day statistics give the average hysteresis profile.
+#
+# Prinzip: Ventil-Zustandswechsel tracken (zu→auf, auf→zu)
+# und das Temperatur-Delta bei jedem Wechselpunkt aufzeichnen.
+# 7-Tage-Statistik ergibt das mittlere Hysterese-Profil.
+
+# ── Input helpers for state tracking ───────────────────────────────────
+# ── Input-Helper fuer Zustandsverfolgung ───────────────────────────────
+input_number:
+  wohnzimmer_hysterese_open_delta:  # DEPLOY: Raum
+    name: "Wohnzimmer Hysterese Open Delta"  # DEPLOY
+    min: -5
+    max: 5
+    step: 0.01
+    unit_of_measurement: "°C"
+    icon: mdi:valve-open
+
+  wohnzimmer_hysterese_close_delta:  # DEPLOY: Raum
+    name: "Wohnzimmer Hysterese Close Delta"  # DEPLOY
+    min: -5
+    max: 5
+    step: 0.01
+    unit_of_measurement: "°C"
+    icon: mdi:valve-closed
+
+input_boolean:
+  wohnzimmer_ventil_war_offen:  # DEPLOY: Raum
+    name: "Wohnzimmer Ventil war offen"  # DEPLOY
+    icon: mdi:valve
+
+# ── Template sensors ───────────────────────────────────────────────────
+template:
+  - sensor:
+      # Current delta: setpoint - actual temperature
+      # Aktuelles Delta: Sollwert - Ist-Temperatur
+      - name: "Wohnzimmer Soll Ist Delta"  # DEPLOY
+        unique_id: lia_wohnzimmer_setpoint_delta  # DEPLOY
+        unit_of_measurement: "°C"
+        icon: mdi:thermometer-alert
+        state_class: measurement
+        state: >-
+          {% set target = state_attr('climate.wohnzimmer', 'temperature') | float(none) %}
+          {% set current = states('sensor.wohnzimmer_temperatur') | float(none) %}
+          {# DEPLOY: climate entity + temperature sensor #}
+          {% if target is not none and current is not none %}
+            {{ (target - current) | round(2) }}
+          {% else %}unavailable{% endif %}
+
+      # Mirror sensors for input_numbers (statistics needs sensor entities)
+      # Spiegel-Sensoren fuer input_numbers (statistics braucht sensor Entities)
+      - name: "Wohnzimmer Hysterese Open Sensor"  # DEPLOY
+        unique_id: lia_wohnzimmer_hysteresis_open_sensor  # DEPLOY
+        unit_of_measurement: "°C"
+        state_class: measurement
+        icon: mdi:valve-open
+        state: >-
+          {{ states('input_number.wohnzimmer_hysterese_open_delta') | float(0) }}
+
+      - name: "Wohnzimmer Hysterese Close Sensor"  # DEPLOY
+        unique_id: lia_wohnzimmer_hysteresis_close_sensor  # DEPLOY
+        unit_of_measurement: "°C"
+        state_class: measurement
+        icon: mdi:valve-closed
+        state: >-
+          {{ states('input_number.wohnzimmer_hysterese_close_delta') | float(0) }}
+
+      # Hysteresis band width (open_delta - close_delta)
+      # Hysterese-Bandbreite (open_delta - close_delta)
+      - name: "Wohnzimmer Hysterese Breite"  # DEPLOY
+        unique_id: lia_wohnzimmer_hysteresis_band  # DEPLOY
+        unit_of_measurement: "°C"
+        icon: mdi:arrow-expand-horizontal
+        state: >-
+          {% set open_d = states('input_number.wohnzimmer_hysterese_open_delta') | float(none) %}
+          {% set close_d = states('input_number.wohnzimmer_hysterese_close_delta') | float(none) %}
+          {% if open_d is not none and close_d is not none and open_d != 0 and close_d != 0 %}
+            {{ (open_d - close_d) | abs | round(2) }}
+          {% else %}unknown{% endif %}
+
+# ── 7-day statistics (root-level, platform-based sensors) ──────────────
+# ── 7-Tage Statistik (Root-Level, platform-basierte Sensoren) ──────────
+sensor:
+  - platform: statistics
+    name: "Wohnzimmer Hysterese Open 7d"  # DEPLOY
+    entity_id: sensor.wohnzimmer_hysterese_open_sensor  # DEPLOY
+    state_characteristic: mean
+    sampling_size: 200
+    max_age:
+      days: 7
+
+  - platform: statistics
+    name: "Wohnzimmer Hysterese Close 7d"  # DEPLOY
+    entity_id: sensor.wohnzimmer_hysterese_close_sensor  # DEPLOY
+    state_characteristic: mean
+    sampling_size: 200
+    max_age:
+      days: 7
+
+# ── Automations: detect valve transitions ──────────────────────────────
+# ── Automationen: Ventil-Zustandswechsel erkennen ──────────────────────
+automation:
+  # Valve opens: was closed, now > 0 → record delta at open point
+  # Ventil oeffnet: war zu, jetzt > 0 → Delta beim Oeffnungspunkt aufzeichnen
+  - alias: "Wohnzimmer Hysterese Ventil oeffnet"  # DEPLOY
+    id: lia_wohnzimmer_hysteresis_valve_opens  # DEPLOY
+    trigger:
+      - platform: template
+        value_template: >-
+          {% set v = state_attr('climate.wohnzimmer', 'valve_position') %}
+          {{ v is not none and v | float(0) > 0 }}
+          {# DEPLOY: climate entity #}
+    condition:
+      - condition: state
+        entity_id: input_boolean.wohnzimmer_ventil_war_offen  # DEPLOY
+        state: "off"
+    action:
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.wohnzimmer_hysterese_open_delta  # DEPLOY
+        data:
+          value: >-
+            {{ state_attr('climate.wohnzimmer', 'temperature') | float(21)
+               - states('sensor.wohnzimmer_temperatur') | float(20) }}
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.wohnzimmer_ventil_war_offen  # DEPLOY
+
+  # Valve closes: was open, now 0 → record delta at close point
+  # Ventil schliesst: war offen, jetzt 0 → Delta beim Schliesspunkt aufzeichnen
+  - alias: "Wohnzimmer Hysterese Ventil schliesst"  # DEPLOY
+    id: lia_wohnzimmer_hysteresis_valve_closes  # DEPLOY
+    trigger:
+      - platform: template
+        value_template: >-
+          {% set v = state_attr('climate.wohnzimmer', 'valve_position') %}
+          {{ v is not none and v | float(0) == 0 }}
+          {# DEPLOY: climate entity #}
+    condition:
+      - condition: state
+        entity_id: input_boolean.wohnzimmer_ventil_war_offen  # DEPLOY
+        state: "on"
+    action:
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.wohnzimmer_hysterese_close_delta  # DEPLOY
+        data:
+          value: >-
+            {{ state_attr('climate.wohnzimmer', 'temperature') | float(21)
+               - states('sensor.wohnzimmer_temperatur') | float(20) }}
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.wohnzimmer_ventil_war_offen  # DEPLOY

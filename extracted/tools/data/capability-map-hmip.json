@@ -1,0 +1,471 @@
+{
+  "_meta": {
+    "version": "auto",
+    "description": "HmIP device capabilities for lia scan --area",
+    "sources": [
+      "homematic-forum.de (Gerti, Black, deimos)",
+      "eQ-3 product documentation",
+      "custom_homematic integration docs"
+    ]
+  },
+  "devices": {
+    "HmIP-eTRV-2": {
+      "domain": "climate",
+      "category": "radiator_thermostat",
+      "features": [
+        "set_temperature",
+        "valve_position",
+        "boost",
+        "window_open",
+        "week_program"
+      ],
+      "dv_capable": true,
+      "battery": true,
+      "burst_wakeup_ms": 800,
+      "profiles": 3,
+      "anti_patterns": [
+        "AP-HmIP-POLL",
+        "AP-HmIP-ERR-WP"
+      ],
+      "notes": "Urlaubsmodus via PutParamset (4 Parameter gleichzeitig). Profilwechsel: ACTIVE_PROFILE 1-3.",
+      "ha_entity_pattern": "climate.hmip_etrv*"
+    },
+    "HmIP-eTRV-E": {
+      "domain": "climate",
+      "category": "radiator_thermostat",
+      "features": [
+        "set_temperature",
+        "valve_position",
+        "boost",
+        "window_open",
+        "week_program"
+      ],
+      "dv_capable": true,
+      "battery": true,
+      "burst_wakeup_ms": 800,
+      "profiles": 3,
+      "anti_patterns": [
+        "AP-HmIP-POLL",
+        "AP-HmIP-ERR-WP"
+      ],
+      "notes": "Economy-Variante, gleiche Funktionalität wie eTRV-2.",
+      "ha_entity_pattern": "climate.hmip_etrv*"
+    },
+    "HmIP-WTH-2": {
+      "domain": "climate",
+      "category": "wall_thermostat",
+      "features": [
+        "temperature",
+        "humidity",
+        "set_temperature",
+        "week_program"
+      ],
+      "dv_capable": true,
+      "battery": true,
+      "burst_wakeup_ms": 800,
+      "profiles": 3,
+      "anti_patterns": [
+        "AP-HmIP-DV-REIHENFOLGE"
+      ],
+      "notes": "Menü wird bei CCU-Anlernung ausgeblendet. Temperatur am Gerät weiterhin regelbar.",
+      "ha_entity_pattern": "climate.hmip_wth*"
+    },
+    "HmIP-BWTH": {
+      "domain": "climate",
+      "category": "wall_thermostat_relay",
+      "features": [
+        "temperature",
+        "humidity",
+        "set_temperature",
+        "relay_230v",
+        "week_program"
+      ],
+      "dv_capable": true,
+      "battery": false,
+      "profiles": 3,
+      "anti_patterns": [
+        "AP-HmIP-PWM-FBH"
+      ],
+      "notes": "Alternative zu FAL. Steuert Stellantrieb direkt über 230V Schaltausgang. PWM bei Koppelrelais hörbar. Gerti: 'Nimm direkt die BWTH, spart FAL und UP-Netzteil.'",
+      "ha_entity_pattern": "climate.hmip_bwth*"
+    },
+    "HmIP-STH": {
+      "domain": "sensor",
+      "category": "temperature_humidity_sensor",
+      "features": [
+        "temperature",
+        "humidity"
+      ],
+      "battery": true,
+      "notes": "Rein passiver Sensor. Kann als externer Sensor für eTRV verwendet werden.",
+      "ha_entity_pattern": "sensor.hmip_sth*"
+    },
+    "HmIP-STHO": {
+      "domain": "sensor",
+      "category": "outdoor_temperature_humidity_sensor",
+      "features": [
+        "temperature",
+        "humidity"
+      ],
+      "battery": true,
+      "notes": "Außensensor. PFLICHT für Keller-Lüftung (CLAUDE_VENTILATION.md).",
+      "ha_entity_pattern": "sensor.hmip_stho*"
+    },
+    "HmIP-FAL230-C6": {
+      "domain": "climate",
+      "category": "floor_heating_actuator",
+      "channels": 6,
+      "voltage": "230V",
+      "features": [
+        "pwm",
+        "2point_startmode",
+        "pump_control",
+        "load_balancing"
+      ],
+      "dv_capable": true,
+      "battery": false,
+      "anti_patterns": [
+        "AP-HmIP-FAL-LV",
+        "AP-HmIP-PWM-FBH"
+      ],
+      "params": {
+        "P025": {
+          "description": "Betriebsmodus",
+          "values": {
+            "0": "Lastverteilung, NC (Standard)",
+            "1": "Lastsammlung, NC",
+            "2": "Lastverteilung, NO",
+            "3": "Lastsammlung, NO"
+          },
+          "recommendation_wp": "Bei Wärmepumpe: Modus 1 (Lastsammlung, NC)"
+        }
+      },
+      "notes": "Schaltleistung 1A max pro Kanal. Bei >1 Stellantrieb pro Kanal: Einschaltstrom prüfen.",
+      "ha_entity_pattern": "climate.hmip_fal*"
+    },
+    "HmIP-FAL230-C10": {
+      "domain": "climate",
+      "category": "floor_heating_actuator",
+      "channels": 10,
+      "voltage": "230V",
+      "features": [
+        "pwm",
+        "2point_startmode",
+        "pump_control",
+        "load_balancing"
+      ],
+      "dv_capable": true,
+      "battery": false,
+      "anti_patterns": [
+        "AP-HmIP-FAL-LV",
+        "AP-HmIP-PWM-FBH"
+      ],
+      "params": {
+        "P025": {
+          "description": "Betriebsmodus",
+          "values": {
+            "0": "Lastverteilung, NC (Standard)",
+            "1": "Lastsammlung, NC",
+            "2": "Lastverteilung, NO",
+            "3": "Lastsammlung, NO"
+          },
+          "recommendation_wp": "Bei Wärmepumpe: Modus 1 (Lastsammlung, NC)"
+        }
+      },
+      "ha_entity_pattern": "climate.hmip_fal*"
+    },
+    "HmIP-FAL24-C6": {
+      "domain": "climate",
+      "category": "floor_heating_actuator",
+      "channels": 6,
+      "voltage": "24V",
+      "features": [
+        "pwm",
+        "2point_startmode",
+        "pump_control",
+        "load_balancing"
+      ],
+      "dv_capable": true,
+      "battery": false,
+      "anti_patterns": [
+        "AP-HmIP-FAL-LV"
+      ],
+      "ha_entity_pattern": "climate.hmip_fal*"
+    },
+    "HmIP-FALMOT-C12": {
+      "domain": "climate",
+      "category": "floor_heating_actuator_motorized",
+      "channels": 12,
+      "features": [
+        "proportional",
+        "hydraulic_balance",
+        "valve_position_feedback"
+      ],
+      "dv_capable": true,
+      "battery": false,
+      "anti_patterns": [
+        "AP-HmIP-FALMOT-HA"
+      ],
+      "params": {
+        "hydraulic_balance": {
+          "description": "Hydraulischer Abgleich",
+          "recommendation_wp": "Bei Wärmepumpe: Deaktivieren"
+        }
+      },
+      "notes": "Motorische Stellantriebe (HmIP-VDMOT). Proportionale Regelung statt PWM. Ventil-Adapter Schließmaß prüfen (Möhlenhoff VA80/VA83H/VA90).",
+      "ha_entity_pattern": "climate.hmip_falmot*"
+    },
+    "HmIP-BROLL": {
+      "domain": "cover",
+      "category": "roller_shutter",
+      "features": [
+        "position",
+        "stop",
+        "tilt"
+      ],
+      "dv_capable": true,
+      "battery": false,
+      "anti_patterns": [
+        "AP-HmIP-DC"
+      ],
+      "notes": "Markenschalter-Variante. Bei vielen gleichzeitig: DC-Limit beachten.",
+      "ha_entity_pattern": "cover.hmip_broll*"
+    },
+    "HmIP-FROLL": {
+      "domain": "cover",
+      "category": "roller_shutter",
+      "features": [
+        "position",
+        "stop"
+      ],
+      "dv_capable": true,
+      "battery": false,
+      "anti_patterns": [
+        "AP-HmIP-DC"
+      ],
+      "notes": "Unterputz-Variante.",
+      "ha_entity_pattern": "cover.hmip_froll*"
+    },
+    "HmIP-BBL": {
+      "domain": "cover",
+      "category": "blind",
+      "features": [
+        "position",
+        "tilt",
+        "stop"
+      ],
+      "dv_capable": true,
+      "battery": false,
+      "notes": "Jalousie-Aktor mit Lamellen-Steuerung.",
+      "ha_entity_pattern": "cover.hmip_bbl*"
+    },
+    "HmIP-SWO-PR": {
+      "domain": "sensor",
+      "category": "weather_station",
+      "features": [
+        "temperature",
+        "humidity",
+        "wind_speed",
+        "wind_direction",
+        "brightness",
+        "rain",
+        "sunshine_duration"
+      ],
+      "battery": false,
+      "notes": "Referenz für Beschattungs-FSM. Windgeschwindigkeit für Sturmschutz, Helligkeit für Sonnenstand-Validierung.",
+      "ha_entity_pattern": "sensor.hmip_swo*"
+    },
+    "HmIP-SMI": {
+      "domain": "binary_sensor",
+      "category": "motion_sensor",
+      "features": [
+        "motion",
+        "illumination"
+      ],
+      "battery": true,
+      "burst_wakeup_ms": 800,
+      "dead_time_s": 240,
+      "anti_patterns": [
+        "AP-HmIP-POLL"
+      ],
+      "notes": "PIR, Totzeit 240s nach letzter Erkennung. Grace-Timer mindestens 300s. Wired mmWave als Ersatz evaluieren.",
+      "ha_entity_pattern": "binary_sensor.hmip_smi*"
+    },
+    "HmIP-SPI": {
+      "domain": "binary_sensor",
+      "category": "presence_sensor",
+      "features": [
+        "presence",
+        "illumination"
+      ],
+      "battery": true,
+      "burst_wakeup_ms": 800,
+      "dead_time_s": 240,
+      "notes": "Baugleich mit SMI, anderes Gehäuse (Deckenmontage).",
+      "ha_entity_pattern": "binary_sensor.hmip_spi*"
+    },
+    "HmIP-SWDO": {
+      "domain": "binary_sensor",
+      "category": "door_window_contact",
+      "features": [
+        "open_close"
+      ],
+      "dv_capable": true,
+      "battery": true,
+      "notes": "Optischer Fensterkontakt. DV mit Thermostat für Heizungs-Absenkung bei offenen Fenstern.",
+      "ha_entity_pattern": "binary_sensor.hmip_swdo*"
+    },
+    "HmIP-SWDO-I": {
+      "domain": "binary_sensor",
+      "category": "door_window_contact",
+      "features": [
+        "open_close"
+      ],
+      "dv_capable": true,
+      "battery": true,
+      "notes": "Verdeckte Montage (unsichtbar, Rahmen/Flügel).",
+      "ha_entity_pattern": "binary_sensor.hmip_swdo*"
+    },
+    "HmIP-FSM": {
+      "domain": "switch",
+      "category": "switching_actuator_metering",
+      "features": [
+        "switch",
+        "power_w",
+        "energy_kwh",
+        "current_ma",
+        "voltage_v",
+        "frequency_hz"
+      ],
+      "battery": false,
+      "notes": "Unterputz-Schaltaktor mit Leistungsmessung. In HA nativ — ersetzt CUxD-curl-Shelly-Pattern.",
+      "ha_entity_pattern": "switch.hmip_fsm*"
+    },
+    "HmIP-PSM": {
+      "domain": "switch",
+      "category": "plug_metering",
+      "features": [
+        "switch",
+        "power_w",
+        "energy_kwh"
+      ],
+      "battery": false,
+      "notes": "Steckdose mit Leistungsmessung. Geeignet für Standby-Erkennung (Black's Receiver-Pattern).",
+      "ha_entity_pattern": "switch.hmip_psm*"
+    },
+    "HmIP-PCBS": {
+      "domain": "switch",
+      "category": "switching_actuator",
+      "features": [
+        "switch"
+      ],
+      "battery": false,
+      "notes": "Schaltaktor für Fremdgeräte (potentialfrei). Sehr vielseitig.",
+      "ha_entity_pattern": "switch.hmip_pcbs*"
+    },
+    "HmIP-HAP": {
+      "domain": "system",
+      "category": "access_point_router",
+      "features": [
+        "routing",
+        "duty_cycle_reporting"
+      ],
+      "battery": false,
+      "notes": "Reichweitenverlängerung. Max 120 Geräte (Supportlimit, kein technisches Limit laut Gerti). DC-Reporting über separaten Entity.",
+      "ha_entity_pattern": "sensor.hmip_hap*"
+    }
+  },
+  "room_patterns": {
+    "heating_fbh": {
+      "requires_any": [
+        "floor_heating_actuator",
+        "floor_heating_actuator_motorized",
+        "wall_thermostat_relay"
+      ],
+      "optional": [
+        "wall_thermostat",
+        "door_window_contact",
+        "temperature_humidity_sensor"
+      ],
+      "suggestion": "FBH-Steuerung erkannt. Direktverknüpfung als Failsafe aktiv? FSM als Komfortschicht.",
+      "levels": [
+        "L2 (DV vorhanden)",
+        "L3 (FSM für Urlaubsmodus/Szenen)"
+      ],
+      "template": "templates/heating/heating-fbh-hmip.yaml",
+      "warnings": [
+        "AP-HmIP-FAL-LV bei WP",
+        "AP-HmIP-FALMOT-HA bei WP"
+      ]
+    },
+    "heating_radiator": {
+      "requires": [
+        "radiator_thermostat"
+      ],
+      "optional": [
+        "wall_thermostat",
+        "door_window_contact"
+      ],
+      "suggestion": "Radiator-Steuerung. Boost/Urlaub über FSM, DV für Fensterkontakt.",
+      "levels": [
+        "L0 (Split AN/AUS)",
+        "L2 (Profil-Wechsel)"
+      ],
+      "template": "templates/heating/heating-radiator-hmip.yaml",
+      "warnings": [
+        "AP-HmIP-ERR-WP bei WP"
+      ]
+    },
+    "lighting_presence": {
+      "requires": [
+        "motion_sensor OR presence_sensor"
+      ],
+      "requires_also": [
+        "switching_actuator_metering OR switch"
+      ],
+      "suggestion": "Präsenzlicht möglich. Grace-Timer min 300s bei HmIP-SMI (Totzeit 240s).",
+      "levels": [
+        "L0 (Split AN/AUS)",
+        "L3 (FSM mit Grace/Cooldown)"
+      ],
+      "warnings": [
+        "AP-HmIP-POLL bei Batterie-BWM"
+      ]
+    },
+    "roller_shutter_astro": {
+      "requires": [
+        "roller_shutter OR blind"
+      ],
+      "optional": [
+        "weather_station"
+      ],
+      "suggestion": "Rollladensteuerung mit Astro-Trigger. Beschattung bei Wetterstation möglich.",
+      "levels": [
+        "L0 (Astro morgens/abends)",
+        "L3 (FSM mit Beschattung+Sturm)"
+      ],
+      "template": "templates/cover/roller-shutter-hmip.yaml",
+      "warnings": [
+        "AP-HmIP-DC bei vielen gleichzeitigen Rollläden"
+      ]
+    },
+    "ventilation_dewpoint": {
+      "requires": [
+        "temperature_humidity_sensor"
+      ],
+      "requires_outside": [
+        "outdoor_temperature_humidity_sensor OR weather_station"
+      ],
+      "suggestion": "Taupunktlüftung möglich. Siehe CLAUDE_VENTILATION.md.",
+      "levels": [
+        "L2 (Notification)",
+        "L3 (FSM Lüfter)",
+        "L3 (FSM Lüfter+Entfeuchter)"
+      ],
+      "template": "CLAUDE_VENTILATION.md UC-1..UC-4",
+      "warnings": [
+        "Eigener Außensensor PFLICHT für Keller"
+      ]
+    }
+  }
+}

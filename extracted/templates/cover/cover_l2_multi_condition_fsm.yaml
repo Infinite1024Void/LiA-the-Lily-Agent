@@ -1,0 +1,497 @@
+# INFO: LIA Muster — Cover Multi-Condition FSM (7-State)
+# INFO: Domain: cover
+# INFO: Level: L2 (erweitert cover_l1_shading_fsm)
+# INFO: Community-Equivalent: CCA Cover Control (175k Views) — als vollstaendige FSM
+# INFO: Pattern: Sun + Temp + Window + Manual + Calendar → 7-State Cover FSM
+# INFO: Prerequisite: cover mit Position, sun.sun, Temperatur-Sensor, Fenster-Sensor
+#
+# States: IDLE → OPEN → SHADING → CLOSED → NIGHT → WIND_PROTECT → MANUAL
+#
+# Extensions over L1:
+# - Temperature condition: shading only when indoor temp > threshold
+# - Window lockout: do not move cover when window is open
+# - Manual override detection: detect physical operation
+# - Calendar integration: vacation/absence mode
+# Erweiterungen gegenueber L1:
+# - Temperatur-Condition: Beschattung nur wenn Innentemp > Schwelle
+# - Fenster-Lockout: Cover nicht fahren wenn Fenster offen
+# - Manual Override Detection: Physische Bedienung erkennen
+# - Kalender-Integration: Urlaubs-/Abwesenheits-Modus
+#
+# Priority chain: WIND > MANUAL > WINDOW_LOCK > SHADING > SCHEDULE
+# Prioritaetskette: WIND > MANUAL > FENSTER_LOCK > SHADING > SCHEDULE
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_select:
+  lia_04_wz_cover_mc_state:  # DEPLOY: lia_XX_RAUM_cover_mc_state
+    name: "Wohnzimmer Cover Multi-Condition Status"
+    options:
+      - idle
+      - open
+      - shading
+      - closed
+      - night
+      - wind_protect
+      - manual
+
+input_number:
+  lia_04_wz_shading_position:  # DEPLOY
+    name: "Wohnzimmer Beschattungs-Position"
+    min: 0
+    max: 100
+    step: 5
+    # Kein initial: — AP-10. DEPLOY: via HA UI setzen (40=Halbschatten)
+    unit_of_measurement: "%"
+
+  lia_04_wz_shading_temp_threshold:  # DEPLOY
+    name: "Wohnzimmer Beschattung Temperatur-Schwelle"
+    min: 18
+    max: 35
+    step: 0.5
+    # Kein initial: — AP-10. DEPLOY: ab welcher Innentemp beschatten
+    unit_of_measurement: "°C"
+
+input_boolean:
+  lia_04_wz_cover_fsm_active:  # DEPLOY: lia_XX_RAUM_cover_fsm_active
+    name: "Wohnzimmer Cover FSM aktiv"
+    icon: mdi:state-machine
+    # INFO: Flag fuer Manual Override Detection
+
+timer:
+  lia_04_wz_cover_manual_timer:  # DEPLOY: lia_XX_RAUM_cover_manual_timer
+    name: "Wohnzimmer Cover Manual Override"
+    duration: "01:00:00"  # DEPLOY: Manual Override Dauer
+    restore: true
+
+# ── Automation: Cover Multi-Condition FSM ───────────────────────────
+automation:
+  - id: lia_04_wz_cover_mc_fsm  # DEPLOY: lia_XX_RAUM_cover_mc_fsm
+    alias: "04 Wohnzimmer — Cover Multi-Condition FSM"
+    description: "Beschattung mit Temperatur, Fenster-Lock, Manual Override, Kalender"
+    mode: queued
+    max: 5
+    triggers:
+      # Sun position
+      # Sonnenstand
+      - trigger: state
+        entity_id: sun.sun
+        attribute: azimuth
+        id: sun_change
+        not_from:
+          - unavailable
+          - unknown
+      # Wind high
+      # Wind hoch
+      - trigger: numeric_state
+        entity_id: sensor.wind_geschwindigkeit  # DEPLOY: wind sensor (km/h)
+        above: 40  # DEPLOY: wind threshold
+        id: wind_high
+      # Wind low
+      # Wind runter
+      - trigger: numeric_state
+        entity_id: sensor.wind_geschwindigkeit  # DEPLOY
+        below: 30  # DEPLOY: wind recovery (Hysterese)
+        for:
+          minutes: 10
+        id: wind_low
+      # Morning
+      # Morgen
+      - trigger: numeric_state
+        entity_id: sun.sun
+        attribute: elevation
+        above: 2
+        id: morning
+      # Evening
+      # Abend
+      - trigger: numeric_state
+        entity_id: sun.sun
+        attribute: elevation
+        below: -2
+        id: evening
+      # Temperature exceeds threshold
+      # Temperatur ueberschreitet Schwelle
+      - trigger: numeric_state
+        entity_id: sensor.wohnzimmer_temperatur  # DEPLOY: indoor temp sensor
+        above: input_number.lia_04_wz_shading_temp_threshold
+        id: temp_high
+      # Temperature drops below threshold (hysteresis: -1°C)
+      # Temperatur unterschreitet Schwelle (Hysterese: -1°C)
+      - trigger: template
+        value_template: >-
+          {{ states('sensor.wohnzimmer_temperatur') | float(0)
+             < (states('input_number.lia_04_wz_shading_temp_threshold') | float(24) - 1) }}
+        id: temp_low
+      # Window opens/closes
+      # Fenster oeffnet/schliesst
+      - trigger: state
+        entity_id: binary_sensor.wz_fenster  # DEPLOY: window sensor
+        not_from: [unavailable, unknown]
+        id: window_change
+      # Cover position changes (manual override detection)
+      # Cover-Position aendert sich (Manual Override Detection)
+      - trigger: state
+        entity_id: cover.wohnzimmer_rollladen  # DEPLOY: cover entity
+        attribute: current_position
+        not_from: [unavailable, unknown]
+        id: cover_moved
+      # Calendar event (absence)
+      # Kalender-Event (Abwesenheit)
+      - trigger: state
+        entity_id: calendar.abwesenheit  # DEPLOY: calendar entity (oder entfernen)
+        not_from: [unavailable, unknown]
+        id: calendar_change
+      # Manual override expired
+      # Manual Override abgelaufen
+      - trigger: state
+        entity_id: timer.lia_04_wz_cover_manual_timer  # DEPLOY: match timer
+        from: active
+        to: idle
+        not_from: [unavailable, unknown]
+        id: override_expired
+      # HA-Restart
+      - trigger: homeassistant
+        event: start
+        id: ha_restart
+    conditions: []
+    actions:
+      - variables:
+          state: "{{ states('input_select.lia_04_wz_cover_mc_state') }}"
+          azimuth: "{{ state_attr('sun.sun', 'azimuth') | float(0) }}"
+          elevation: "{{ state_attr('sun.sun', 'elevation') | float(0) }}"
+          # DEPLOY: Fenster-Azimut-Bereich
+          azimuth_min: 200  # DEPLOY: Beginn Blendbereich
+          azimuth_max: 280  # DEPLOY: Ende Blendbereich
+          elevation_min: 15  # DEPLOY: Mindest-Elevation
+          shading_pos: "{{ states('input_number.lia_04_wz_shading_position') | int(40) }}"
+          sun_in_window: >-
+            {{ azimuth >= azimuth_min and azimuth <= azimuth_max
+               and elevation >= elevation_min }}
+          indoor_temp: "{{ states('sensor.wohnzimmer_temperatur') | float(0) }}"
+          temp_threshold: "{{ states('input_number.lia_04_wz_shading_temp_threshold') | float(24) }}"
+          temp_hot: "{{ indoor_temp >= temp_threshold }}"
+          window_open: "{{ is_state('binary_sensor.wz_fenster', 'on') }}"
+          fsm_did_it: "{{ is_state('input_boolean.lia_04_wz_cover_fsm_active', 'on') }}"
+          away: "{{ is_state('calendar.abwesenheit', 'on') }}"
+          # DEPLOY: match all entity names
+      - choose:
+          # ── HIGHEST PRIORITY: Wind → WIND_PROTECT ─────────
+          # ── HÖCHSTE PRIORITÄT: Wind → WIND_PROTECT ────────
+          - conditions:
+              - condition: trigger
+                id: wind_high
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_cover_mc_state
+                data:
+                  option: wind_protect
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.lia_04_wz_cover_fsm_active
+              - action: cover.set_cover_position
+                target:
+                  entity_id: cover.wohnzimmer_rollladen  # DEPLOY
+                data:
+                  position: 100  # INFO: Komplett offen bei Wind (Markise einfahren)
+
+          # ── Wind subsiding → recalculate state ────────────
+          # ── Wind nachlassen → Zustand neu berechnen ────────
+          - conditions:
+              - condition: trigger
+                id: wind_low
+              - condition: template
+                value_template: "{{ state == 'wind_protect' }}"
+            sequence:
+              - choose:
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ sun_in_window and temp_hot }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_04_wz_cover_mc_state
+                        data:
+                          option: shading
+                      - action: input_boolean.turn_on
+                        target:
+                          entity_id: input_boolean.lia_04_wz_cover_fsm_active
+                      - action: cover.set_cover_position
+                        target:
+                          entity_id: cover.wohnzimmer_rollladen
+                        data:
+                          position: "{{ shading_pos }}"
+                default:
+                  - action: input_select.select_option
+                    target:
+                      entity_id: input_select.lia_04_wz_cover_mc_state
+                    data:
+                      option: open
+                  - action: input_boolean.turn_on
+                    target:
+                      entity_id: input_boolean.lia_04_wz_cover_fsm_active
+                  - action: cover.set_cover_position
+                    target:
+                      entity_id: cover.wohnzimmer_rollladen
+                    data:
+                      position: 100
+
+          # ── Manual override detection ─────────────────────
+          # ── Manual Override Detection ──────────────────────
+          - conditions:
+              - condition: trigger
+                id: cover_moved
+              - condition: template
+                value_template: "{{ not fsm_did_it and state != 'manual' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_cover_mc_state
+                data:
+                  option: manual
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_04_wz_cover_manual_timer
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_04_wz_cover_manual_timer
+
+          # ── FSM moved cover → reset flag ───────────────────
+          # ── FSM hat gefahren → Flag zuruecksetzen ──────────
+          - conditions:
+              - condition: trigger
+                id: cover_moved
+              - condition: template
+                value_template: "{{ fsm_did_it }}"
+            sequence:
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.lia_04_wz_cover_fsm_active
+
+          # ── Override expired → recalculate ───────────────
+          # ── Override abgelaufen → neu berechnen ────────────
+          - conditions:
+              - condition: trigger
+                id: override_expired
+            sequence:
+              - choose:
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ elevation < -2 }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_04_wz_cover_mc_state
+                        data:
+                          option: night
+                      - action: input_boolean.turn_on
+                        target:
+                          entity_id: input_boolean.lia_04_wz_cover_fsm_active
+                      - action: cover.set_cover_position
+                        target:
+                          entity_id: cover.wohnzimmer_rollladen
+                        data:
+                          position: 0
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ sun_in_window and temp_hot }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_04_wz_cover_mc_state
+                        data:
+                          option: shading
+                      - action: input_boolean.turn_on
+                        target:
+                          entity_id: input_boolean.lia_04_wz_cover_fsm_active
+                      - action: cover.set_cover_position
+                        target:
+                          entity_id: cover.wohnzimmer_rollladen
+                        data:
+                          position: "{{ shading_pos }}"
+                default:
+                  - action: input_select.select_option
+                    target:
+                      entity_id: input_select.lia_04_wz_cover_mc_state
+                    data:
+                      option: open
+                  - action: input_boolean.turn_on
+                    target:
+                      entity_id: input_boolean.lia_04_wz_cover_fsm_active
+                  - action: cover.set_cover_position
+                    target:
+                      entity_id: cover.wohnzimmer_rollladen
+                    data:
+                      position: 100
+
+          # ── Window lockout: window open → do not move ─────
+          # ── Fenster-Lockout: Fenster offen → nicht fahren ──
+          - conditions:
+              - condition: template
+                value_template: "{{ window_open and state not in ['wind_protect', 'manual'] }}"
+              - condition: trigger
+                id: window_change
+            sequence: []  # INFO: Keine Cover-Bewegung bei offenem Fenster
+
+          # ── Sun in window + temp high → SHADING ────────────
+          # ── Sonne im Fenster + Temp hoch → SHADING ────────
+          - conditions:
+              - condition: trigger
+                id:
+                  - sun_change
+                  - temp_high
+              - condition: template
+                value_template: >-
+                  {{ sun_in_window and temp_hot and not window_open
+                     and state not in ['wind_protect', 'manual', 'night'] }}
+            sequence:
+              - condition: template
+                value_template: "{{ state != 'shading' }}"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_cover_mc_state
+                data:
+                  option: shading
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.lia_04_wz_cover_fsm_active
+              - action: cover.set_cover_position
+                target:
+                  entity_id: cover.wohnzimmer_rollladen
+                data:
+                  position: "{{ shading_pos }}"
+
+          # ── Sun gone or temp drops → OPEN ────────────────
+          # ── Sonne weg oder Temp sinkt → OPEN ──────────────
+          - conditions:
+              - condition: trigger
+                id:
+                  - sun_change
+                  - temp_low
+              - condition: template
+                value_template: >-
+                  {{ (not sun_in_window or not temp_hot)
+                     and state == 'shading' }}
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_cover_mc_state
+                data:
+                  option: open
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.lia_04_wz_cover_fsm_active
+              - action: cover.set_cover_position
+                target:
+                  entity_id: cover.wohnzimmer_rollladen
+                data:
+                  position: 100
+
+          # ── Morning → OPEN ─────────────────────────────────
+          # ── Morgen → OPEN ──────────────────────────────────
+          - conditions:
+              - condition: trigger
+                id: morning
+              - condition: time
+                after: "06:00:00"  # DEPLOY: earliest open
+                before: "09:00:00"  # DEPLOY: latest open
+              - condition: template
+                value_template: "{{ state not in ['wind_protect', 'manual'] }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_cover_mc_state
+                data:
+                  option: open
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.lia_04_wz_cover_fsm_active
+              - action: cover.set_cover_position
+                target:
+                  entity_id: cover.wohnzimmer_rollladen
+                data:
+                  position: 100
+
+          # ── Evening → NIGHT ────────────────────────────────
+          # ── Abend → NIGHT ──────────────────────────────────
+          - conditions:
+              - condition: trigger
+                id: evening
+              - condition: template
+                value_template: "{{ state not in ['wind_protect', 'manual'] }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_cover_mc_state
+                data:
+                  option: night
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.lia_04_wz_cover_fsm_active
+              - action: cover.set_cover_position
+                target:
+                  entity_id: cover.wohnzimmer_rollladen
+                data:
+                  position: 0
+
+          # ── Calendar: absence → CLOSED ─────────────────────
+          # ── Kalender: Abwesenheit → CLOSED ─────────────────
+          - conditions:
+              - condition: trigger
+                id: calendar_change
+              - condition: template
+                value_template: "{{ away and state not in ['wind_protect', 'manual', 'night'] }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_cover_mc_state
+                data:
+                  option: closed
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.lia_04_wz_cover_fsm_active
+              - action: cover.set_cover_position
+                target:
+                  entity_id: cover.wohnzimmer_rollladen
+                data:
+                  position: 0
+
+          # ── HA restart → reconciliation ────────────────────
+          # ── HA-Restart → Reconciliation ────────────────────
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              - delay:
+                  seconds: 30  # INFO: Warte auf Sensor-Init
+              - variables:
+                  azimuth_now: "{{ state_attr('sun.sun', 'azimuth') | float(0) }}"
+                  elevation_now: "{{ state_attr('sun.sun', 'elevation') | float(0) }}"
+                  sun_active: >-
+                    {{ azimuth_now >= azimuth_min and azimuth_now <= azimuth_max
+                       and elevation_now >= elevation_min }}
+                  temp_now: "{{ states('sensor.wohnzimmer_temperatur') | float(0) }}"
+              - choose:
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ elevation_now < -2 }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_04_wz_cover_mc_state
+                        data:
+                          option: night
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ sun_active and temp_now >= temp_threshold }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_04_wz_cover_mc_state
+                        data:
+                          option: shading
+                default:
+                  - action: input_select.select_option
+                    target:
+                      entity_id: input_select.lia_04_wz_cover_mc_state
+                    data:
+                      option: open

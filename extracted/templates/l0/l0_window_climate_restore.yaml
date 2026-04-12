@@ -1,0 +1,104 @@
+# L0 — Fenster offen → Heizung AUS mit State-Restore (restart-safe)
+# lily-agent · CLAUDE_HEATING.md
+# Quelle: 6+ Blueprints "Window→Climate OFF", Window open climate off (80+ Replies)
+#
+# Fenster öffnet → HVAC-Mode merken → Heizung aus.
+# Fenster schließt → vorherigen HVAC-Mode wiederherstellen.
+# Restart-safe: State wird in input_text gespeichert.
+#
+# Unterschied zu l0_window_heating_alert.yaml: Dieses Template STEUERT.
+# l0_window_heating_alert.yaml WARNT nur.
+#
+# Platzhalter:
+#   <window_sensor>    — binary_sensor.fenster_schlafzimmer_contact
+#   <climate_entity>   — climate.heizung_schlafzimmer
+#   <state_helper>     — input_text.heizung_schlafzimmer_saved_state
+#   <delay_open>       — Sekunden bis Heizung aus (typisch: 60)
+#   <delay_close>      — Sekunden bis Heizung wieder an (typisch: 30)
+#
+# Anti-Pattern: "Heizungs-State nach HA-Restart verloren"
+#   Fix: input_text speichert HVAC-Mode persistent
+#
+# Hinweise:
+#   - Debounce: delay_open verhindert Fehlauslösung bei kurzem Lüften
+#   - Restore: stellt den EXAKTEN vorherigen Modus wieder her (heat/auto/etc.)
+#   - Multi-Window: für Räume mit 2+ Fenstern → Gruppen-Binary-Sensor nutzen
+
+# --- Helper (restart-safe State-Speicher) ---
+
+input_text:
+  <state_helper>:
+    name: "Heizung Schlafzimmer gespeicherter Modus"
+    max: 20
+    initial: ""
+
+# --- Automation: Fenster offen → Heizung aus ---
+
+automation:
+  - alias: "Fenster offen — Heizung aus"
+    id: window_open_climate_off
+    description: "Speichert HVAC-Mode und schaltet Heizung aus"
+    mode: single
+    trigger:
+      - trigger: state
+        entity_id: <window_sensor>
+        to: "on"
+        for:
+          seconds: <delay_open>
+        not_from:
+          - unavailable
+          - unknown
+    condition:
+      # Nur wenn Heizung nicht schon aus
+      - condition: not
+        conditions:
+          - condition: state
+            entity_id: <climate_entity>
+            state: "off"
+    action:
+      # HVAC-Mode merken (restart-safe)
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.<state_helper>
+        data:
+          value: "{{ states('<climate_entity>') }}"
+      # ⚠️ WARNUNG: Heizung schaltet sich physisch aus.
+      - action: climate.set_hvac_mode
+        target:
+          entity_id: <climate_entity>
+        data:
+          hvac_mode: "off"
+
+  # --- Automation: Fenster zu → Heizung Restore ---
+
+  - alias: "Fenster zu — Heizung Restore"
+    id: window_closed_climate_restore
+    description: "Stellt vorherigen HVAC-Mode wieder her"
+    mode: single
+    trigger:
+      - trigger: state
+        entity_id: <window_sensor>
+        to: "off"
+        for:
+          seconds: <delay_close>
+        not_from:
+          - unavailable
+          - unknown
+    condition:
+      # Nur wenn ein gespeicherter State vorhanden
+      - condition: template
+        value_template: >
+          {{ states('input_text.<state_helper>') not in ['', 'unknown', 'unavailable', 'off'] }}
+    action:
+      # ⚠️ WARNUNG: Heizung schaltet sich physisch wieder an.
+      - action: climate.set_hvac_mode
+        target:
+          entity_id: <climate_entity>
+        data:
+          hvac_mode: "{{ states('input_text.<state_helper>') }}"
+      # Gespeicherten State löschen
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.<state_helper>
+        data:
+          value: ""

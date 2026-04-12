@@ -1,0 +1,61 @@
+# INFO: LIA Muster — Geraet smart starten bei PV-Ueberschuss
+# INFO: Domain: geraete + energie
+# INFO: Level: L0
+# INFO: Trend: Community-Analyse — "Waschmaschine smart starten"
+# INFO: Pattern: PV Excess > Geraet-Verbrauch → Notification "Jetzt starten!"
+# INFO: Prerequisite: PV-Sensor, Waschmaschine/Spuelmaschine (nicht smart-steuerbar)
+#
+# For appliances that CANNOT be started remotely (no smart plug with relay).
+# Fuer Geraete die man NICHT remote starten kann (kein Smart-Plug mit Relay).
+# Instead: "Now is the best time!" notification.
+# Stattdessen: "Jetzt ist der beste Zeitpunkt!" Notification.
+# Plus: Tracking whether the user started it (Power > threshold = yes).
+# Plus: Tracking ob der Nutzer gestartet hat (Power > threshold = ja).
+
+automation:
+  - id: lia_waschmaschine_smart_start
+    alias: "Waschmaschine — Smart Start Empfehlung"
+    description: "Empfiehlt den besten Zeitpunkt basierend auf PV-Ueberschuss"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.pv_ueberschuss  # DEPLOY: PV excess sensor (W)
+        above: 500  # DEPLOY: min excess for this appliance (W)
+        for:
+          minutes: 10  # DEPLOY: stable excess required
+    conditions:
+      # Only if appliance is not already running
+      # Nur wenn Geraet nicht schon laeuft
+      - condition: numeric_state
+        entity_id: sensor.waschmaschine_power  # DEPLOY: appliance power sensor
+        below: 5  # DEPLOY: idle threshold
+      # Only during daytime
+      # Nur tagsueber
+      - condition: time
+        after: "08:00:00"
+        before: "18:00:00"
+      # At least 6h since last recommendation
+      # Mindestens 6h seit letzter Empfehlung
+      # CG-Fix: last_triggered robust abfangen
+      - condition: template
+        value_template: >-
+          {% set lt = state_attr('automation.lia_waschmaschine_smart_start', 'last_triggered') %}
+          {% if lt is none or lt == '' %}true
+          {% else %}{{ (as_timestamp(now()) - as_timestamp(lt)) > 21600 }}{% endif %}
+          {# DEPLOY: automation entity_id, 21600s = 6h Mindestabstand #}
+    actions:
+      - action: persistent_notification.create
+        data:
+          title: "☀️ Guter Zeitpunkt fuer Waschmaschine"
+          message: >-
+            PV-Ueberschuss: {{ states('sensor.pv_ueberschuss') }}W
+            (stabil seit 10 Min).
+            Jetzt starten spart ca. {{ (states('sensor.pv_ueberschuss') | float(0) * 1.5 / 1000 * 0.35) | round(2) }} EUR
+            gegenueber Netzbezug.
+          # DEPLOY: 1.5 = geschaetzte Laufzeit in Stunden, 0.35 = EUR/kWh Strompreis
+          notification_id: lia_smart_start
+      # OPTIONAL: Mobile Push
+      # - action: notify.mobile_app  # DEPLOY
+      #   data:
+      #     title: "☀️ Waschmaschine jetzt!"
+      #     message: "PV-Ueberschuss reicht — jetzt starten spart Geld"

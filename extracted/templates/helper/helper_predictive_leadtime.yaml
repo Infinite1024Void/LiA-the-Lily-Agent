@@ -1,0 +1,128 @@
+# INFO: LIA Muster — Praediktive Vorlaufzeit
+# INFO: Domain: helper / heizung / control
+# INFO: Level: Infrastruktur (Phase 2.3)
+# INFO: Prerequisite: helper_thermal_inertia, helper_weather_forecast, schedule
+#
+# Combines Phase 1 heating rate data with weather forecast to calculate:
+# - When must heating START to reach target temp by schedule time?
+# - How much earlier for FBH (hours) vs radiator (minutes)?
+# - Weather-adjusted lead time (cold forecast = start earlier)
+#
+# Kombiniert Phase-1-Aufheizkurven mit Wetter-Forecast:
+# - Wann muss die Heizung STARTEN um zum Zeitplan-Zeitpunkt warm zu sein?
+# - Wie viel frueher bei FBH (Stunden) vs Radiator (Minuten)?
+# - Wetter-korrigierte Vorlaufzeit (Kaelte-Forecast = frueher starten)
+#
+# The existing Vorlaufzeit sensor (thermal_inertia) uses current conditions.
+# This template adds forecast awareness: if it's getting colder,
+# the heating rate will be slower → need more lead time.
+
+# ── Input helpers ──────────────────────────────────────────────────────
+input_number:
+  wohnzimmer_vorlauf_puffer:  # DEPLOY: Raum
+    name: "Wohnzimmer Vorlauf-Puffer"  # DEPLOY
+    min: 0
+    max: 60
+    step: 5
+    unit_of_measurement: "min"
+    icon: mdi:clock-plus-outline
+    # INFO: User-adjustable safety buffer. Default 0.
+    # FBH rooms might want 15-30min extra, radiators 0.
+
+input_select:
+  wohnzimmer_heizungstyp:  # DEPLOY: Raum
+    name: "Wohnzimmer Heizungstyp"  # DEPLOY
+    options:
+      - radiator
+      - fbh
+    icon: mdi:radiator
+    # INFO: Determines control strategy. FBH gets longer lead times
+    # and different compensation factors.
+
+# ── Template sensors ───────────────────────────────────────────────────
+template:
+  - sensor:
+      # Weather-compensated heating rate
+      # Wetter-kompensierte Aufheizrate
+      - name: "Wohnzimmer Aufheizrate kompensiert"  # DEPLOY
+        unique_id: lia_wohnzimmer_heating_rate_compensated  # DEPLOY
+        unit_of_measurement: "°C/h"
+        icon: mdi:thermometer-chevron-up
+        state_class: measurement
+        state: >-
+          {% set base_rate = states('sensor.wohnzimmer_aufheizrate_7d') | float(0) %}
+          {# DEPLOY: 7d heating rate from thermal_inertia #}
+          {% set trend = states('sensor.forecast_trend') %}
+          {% set typ = states('input_select.wohnzimmer_heizungstyp') %}
+          {# DEPLOY: Raum #}
+          {% if base_rate <= 0.01 %}0
+          {% else %}
+            {# Compensation factor: falling temp = slower heating #}
+            {% if trend == 'stark_fallend' %}
+              {% set factor = 0.7 %}
+            {% elif trend == 'fallend' %}
+              {% set factor = 0.85 %}
+            {% elif trend == 'steigend' %}
+              {% set factor = 1.1 %}
+            {% elif trend == 'stark_steigend' %}
+              {% set factor = 1.2 %}
+            {% else %}
+              {% set factor = 1.0 %}
+            {% endif %}
+            {# FBH additional penalty: thermal mass slows response further #}
+            {% if typ == 'fbh' and trend in ['fallend', 'stark_fallend'] %}
+              {% set factor = factor * 0.85 %}
+            {% endif %}
+            {{ (base_rate * factor) | round(2) }}
+          {% endif %}
+
+      # Predictive lead time: uses compensated rate
+      # Praediktive Vorlaufzeit: nutzt kompensierte Rate
+      - name: "Wohnzimmer Vorlaufzeit praediktiv"  # DEPLOY
+        unique_id: lia_wohnzimmer_preheat_predictive  # DEPLOY
+        unit_of_measurement: "min"
+        icon: mdi:clock-alert-outline
+        state: >-
+          {% set rate = states('sensor.wohnzimmer_aufheizrate_kompensiert') | float(0) %}
+          {# DEPLOY: compensated rate sensor #}
+          {% set current = states('sensor.wohnzimmer_temperatur') | float(20) %}
+          {% set target = state_attr('climate.wohnzimmer', 'temperature') | float(21) %}
+          {# DEPLOY: temperature sensor + climate entity #}
+          {% set delta = target - current %}
+          {% set puffer = states('input_number.wohnzimmer_vorlauf_puffer') | float(0) %}
+          {# DEPLOY: Raum #}
+          {% if rate > 0.01 and delta > 0 %}
+            {{ ((delta / rate) * 60 + puffer) | round(0) }}
+          {% elif delta <= 0 %}
+            0
+          {% else %}unknown{% endif %}
+        attributes:
+          rate_compensated: "{{ states('sensor.wohnzimmer_aufheizrate_kompensiert') }}"  # DEPLOY
+          rate_base: "{{ states('sensor.wohnzimmer_aufheizrate_7d') }}"  # DEPLOY
+          trend: "{{ states('sensor.forecast_trend') }}"
+          typ: "{{ states('input_select.wohnzimmer_heizungstyp') }}"  # DEPLOY
+          puffer: "{{ states('input_number.wohnzimmer_vorlauf_puffer') }}"  # DEPLOY
+          delta: >-
+            {{ (state_attr('climate.wohnzimmer', 'temperature') | float(21)
+                - states('sensor.wohnzimmer_temperatur') | float(20)) | round(1) }}
+            {# DEPLOY: climate entity + temperature sensor #}
+
+      # Recommended preheat start time
+      # Empfohlene Aufheiz-Startzeit
+      - name: "Wohnzimmer Heizung starten um"  # DEPLOY
+        unique_id: lia_wohnzimmer_preheat_start_time  # DEPLOY
+        icon: mdi:clock-start
+        device_class: timestamp
+        state: >-
+          {% set lead_min = states('sensor.wohnzimmer_vorlaufzeit_praediktiv') | float(0) %}
+          {# DEPLOY: predictive lead time sensor #}
+          {% set schedule = states('schedule.wohnzimmer_heizung') %}
+          {# DEPLOY: schedule entity — returns 'on' when schedule is active #}
+          {# INFO: This sensor shows when heating SHOULD start based on
+             the next schedule activation. Requires the schedule entity
+             to have a next_event attribute (HA 2024.x+). #}
+          {% set next_event = state_attr('schedule.wohnzimmer_heizung', 'next_event') %}
+          {# DEPLOY: schedule entity #}
+          {% if next_event is not none and lead_min >= 0 %}
+            {{ (as_datetime(next_event) - timedelta(minutes=lead_min)) | as_local }}
+          {% else %}unknown{% endif %}

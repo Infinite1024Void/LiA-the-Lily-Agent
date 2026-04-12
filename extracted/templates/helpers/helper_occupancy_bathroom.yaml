@@ -1,0 +1,8 @@
+# Helper scaffold — bathroom occupancy derived from door + motion
+template:
+  - binary_sensor:
+      - name: bad_occupancy
+        unique_id: bad_occupancy
+        state: >
+          {{ is_state('binary_sensor.bad_motion', 'on') or
+             (is_state('binary_sensor.bad_tuer', 'off') and is_state('binary_sensor.bad_motion_recent', 'on')) }}

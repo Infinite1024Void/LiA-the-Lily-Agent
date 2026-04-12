@@ -1,0 +1,18 @@
+{
+  "_info": "Read-Only Modus: LIA analysiert, prüft, inventarisiert — schreibt aber nichts.",
+  "permissions": {
+    "allow": [],
+    "deny": [
+      "Write(**)",
+      "Edit(**)",
+      "Bash(sed -i *)",
+      "Bash(tee *)",
+      "Bash(cp * /config/*)",
+      "Bash(mv * /config/*)",
+      "Bash(rm */config/*)",
+      "Bash(python3 -c *open*write*)",
+      "Bash(ha core restart*)",
+      "Bash(ha service call*)"
+    ]
+  }
+}

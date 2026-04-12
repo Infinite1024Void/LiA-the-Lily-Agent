@@ -1,0 +1,44 @@
+# L0 — Fenster offen + Heizung läuft = Warnung
+# lily-agent · Kombination CLAUDE_HEATING + CLAUDE_SECURITY
+#
+# Platzhalter:
+#   <window_sensor>    — binary_sensor.fenster_*_contact
+#   <climate_entity>   — climate.heizung_*
+#   <delay_minutes>    — Minuten bis Warnung (Default: 5)
+#   <notify_service>   — notify.notify
+#
+# Hinweise:
+#   - Getrennt von l0_window_heating_control.yaml (das schaltet die Heizung AUS)
+#   - Dieses Template warnt NUR — kein Aktor-Eingriff
+#   - Winter-Only: nur wenn kalt genug
+
+alias: "Fenster offen + Heizung"
+description: "Warnung bei offenem Fenster während Heizperiode"
+mode: parallel
+max: 10
+trigger:
+  - trigger: state
+    entity_id: <window_sensor>
+    to: "on"
+    for:
+      minutes: <delay_minutes>
+    not_from:
+      - unavailable
+      - unknown
+condition:
+  - condition: not
+    conditions:
+      - condition: state
+        entity_id: <climate_entity>
+        state: "off"
+  - condition: numeric_state
+    entity_id: sensor.aussentemperatur
+    below: 15
+action:
+  - action: <notify_service>
+    data:
+      title: "🪟 Fenster offen — Heizung läuft"
+      message: >
+        {{ trigger.to_state.attributes.friendly_name }}
+        seit {{ trigger.to_state.last_changed | relative_time }} offen.
+        Heizung läuft — Energie wird verschwendet!

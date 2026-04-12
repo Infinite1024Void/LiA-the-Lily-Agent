@@ -1,0 +1,106 @@
+# INFO: LIA Muster — Adaptive/Circadian Beleuchtung
+# INFO: Domain: anwesenheit / licht
+# INFO: Level: L0
+# INFO: Community-Equivalent: Adaptive Lighting (basnijholt, 100+ Stars)
+# INFO: Pattern: Sun elevation → interpolated Kelvin/Brightness → apply to lights
+# INFO: Prerequisite: light entities mit color_temp + brightness Support
+#
+# No HACS dependency — replaces adaptive_lighting integration.
+# Keine HACS-Dependency — ersetzt adaptive_lighting Integration.
+# Color temperature and brightness follow the sun position.
+# Farbtemperatur und Helligkeit folgen dem Sonnenstand.
+# Sleep mode via input_boolean.
+# Sleep-Mode per input_boolean.
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_boolean:
+  lia_circadian_sleep_mode:
+    name: "Nachtmodus (gedimmtes warmes Licht)"
+    icon: mdi:sleep
+
+# ── Template sensor: Current target Kelvin ───────────────────────────
+# ── Template-Sensor: Aktuelle Ziel-Kelvin ────────────────────────────
+template:
+  - sensor:
+      - name: "Circadian Kelvin"
+        unique_id: lia_circadian_kelvin
+        unit_of_measurement: "K"
+        icon: mdi:theme-light-dark
+        state: >-
+          {% if is_state('input_boolean.lia_circadian_sleep_mode', 'on') %}
+            2200
+          {% else %}
+            {% set elev = state_attr('sun.sun', 'elevation') | float(0) %}
+            {% set kelvin_min = 2400 %}
+            {% set kelvin_max = 5500 %}
+            {% set elev_min = -10 %}
+            {% set elev_max = 40 %}
+            {# INFO: Linear interpolation: low sun = warm, high sun = cold #}
+            {# Lineare Interpolation: niedrige Sonne = warm, hohe Sonne = kalt #}
+            {% set pct = ((elev - elev_min) / (elev_max - elev_min)) | float %}
+            {% set pct = [0, [1, pct] | min] | max %}
+            {{ (kelvin_min + (kelvin_max - kelvin_min) * pct) | round(0) }}
+          {% endif %}
+
+      - name: "Circadian Brightness"
+        unique_id: lia_circadian_brightness
+        unit_of_measurement: "%"
+        icon: mdi:brightness-6
+        state: >-
+          {% if is_state('input_boolean.lia_circadian_sleep_mode', 'on') %}
+            10
+          {% else %}
+            {% set elev = state_attr('sun.sun', 'elevation') | float(0) %}
+            {% set bright_min = 40 %}
+            {% set bright_max = 100 %}
+            {% set elev_min = -5 %}
+            {% set elev_max = 30 %}
+            {% set pct = ((elev - elev_min) / (elev_max - elev_min)) | float %}
+            {% set pct = [0, [1, pct] | min] | max %}
+            {{ (bright_min + (bright_max - bright_min) * pct) | round(0) }}
+          {% endif %}
+
+# ── Automation: Adjust light when it is ON ───────────────────────────
+# ── Automation: Licht anpassen wenn es AN ist ────────────────────────
+automation:
+  - id: lia_circadian_update
+    alias: "Circadian — Licht anpassen"
+    description: "Passt eingeschaltete Lichter an Tageszeit an"
+    mode: restart
+    triggers:
+      # Update every 10 minutes
+      # Alle 10 Minuten aktualisieren
+      - trigger: time_pattern
+        minutes: "/10"
+      # Immediately on sleep mode change
+      # Sofort bei Sleep-Mode Wechsel
+      - trigger: state
+        entity_id: input_boolean.lia_circadian_sleep_mode
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - variables:
+          kelvin: "{{ states('sensor.circadian_kelvin') | int(4000) }}"
+          brightness: "{{ states('sensor.circadian_brightness') | int(80) }}"
+          # DEPLOY: Liste der Lichter die circadian gesteuert werden
+          lights:
+            - light.wohnzimmer_decke    # DEPLOY
+            - light.flur_decke          # DEPLOY
+            - light.kueche_decke        # DEPLOY
+      - repeat:
+          for_each: "{{ lights }}"
+          sequence:
+            # Only if light is ON (no turning on!)
+            # Nur wenn Licht AN ist (kein Einschalten!)
+            - condition: state
+              entity_id: "{{ repeat.item }}"
+              state: "on"
+            - action: light.turn_on
+              target:
+                entity_id: "{{ repeat.item }}"
+              data:
+                color_temp_kelvin: "{{ kelvin }}"
+                brightness_pct: "{{ brightness }}"
+                transition: 30  # INFO: 30s Transition = unmerklich langsam

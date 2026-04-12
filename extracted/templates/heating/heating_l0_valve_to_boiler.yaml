@@ -1,0 +1,69 @@
+# ============================================================
+# Heating L0 — Ventilstellung → Therme/Pumpe aus
+# lily-agent | SmarthomeLily | GPL v3
+#
+# PLATZHALTER:
+#   VALVE_ENTITIES   → Liste aller Ventilstellungs-Sensoren
+#   BOILER_ENTITY    → switch.therme_brenner ODER switch.heizungspumpe
+#   THRESHOLD        → Schwelle in % (Default: 5)
+#   HYSTERESIS_MIN   → Verzoegerung bevor Therme AUS (Default: "00:10:00")
+#
+# ACHTUNG: NUR fuer Systeme OHNE HmIP Waermebedarfskanal.
+# HmIP FAL/FALMOT Kanal 13/14 regelt das per DV.
+# Dieses Template NICHT verwenden wenn FAL/FALMOT vorhanden.
+#
+# DEPLOY:
+#   1. Template-Sensor → packages/heating_valve_monitor.yaml
+#   2. Automation → automations.yaml
+#   3. ha core restart (neuer Template-Sensor)
+# ============================================================
+
+# ── PACKAGE — Template-Sensor ──
+
+template:
+  - sensor:
+      - name: "Max Ventilstellung"
+        unique_id: tpl_heating_max_valve_position
+        unit_of_measurement: "%"
+        icon: mdi:valve
+        state: >-
+          {% set valves = [
+            states('VALVE_ENTITY_1'),
+            states('VALVE_ENTITY_2'),
+            states('VALVE_ENTITY_3')
+          ] | reject('in', ['unavailable', 'unknown']) | map('float', 0) | list %}
+          {{ valves | max | default(0) }}
+
+# ── AUTOMATION ──
+
+automation:
+- alias: "Heizung Therme aus bei kein Bedarf"
+  id: heating_boiler_off_no_demand
+  description: "Alle Ventile < THRESHOLD% fuer HYSTERESIS_MIN → Therme/Pumpe aus"
+  mode: single
+  trigger:
+    - trigger: numeric_state
+      entity_id: sensor.max_ventilstellung
+      below: THRESHOLD
+      for: HYSTERESIS_MIN
+      id: no_demand
+    - trigger: numeric_state
+      entity_id: sensor.max_ventilstellung
+      above: THRESHOLD
+      id: demand
+  action:
+    - choose:
+        - conditions:
+            - condition: trigger
+              id: no_demand
+          sequence:
+            - action: switch.turn_off
+              target:
+                entity_id: BOILER_ENTITY
+        - conditions:
+            - condition: trigger
+              id: demand
+          sequence:
+            - action: switch.turn_on
+              target:
+                entity_id: BOILER_ENTITY

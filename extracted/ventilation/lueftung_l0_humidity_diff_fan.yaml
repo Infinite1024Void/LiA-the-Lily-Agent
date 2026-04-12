@@ -1,0 +1,65 @@
+# INFO: LIA Muster — Luefter nach Feuchte-Differenz (Raum vs Referenz)
+# INFO: Domain: lueftung
+# INFO: Level: L0
+# INFO: Community-Equivalent: Fan by Humidity Difference (52k Views)
+# INFO: Pattern: RH_raum - RH_referenz > rising → Fan ON, < falling → Fan OFF
+# INFO: Prerequisite: 2x humidity sensor (Raum + Referenz/Flur/Aussen), fan/switch
+#
+# Hysteresis: Asymmetric thresholds prevent flapping.
+# Hysterese: Asymmetrische Schwellen verhindern Flapping.
+# More dynamic than fixed threshold because reference sensor changes with season.
+# Dynamischer als feste Schwelle weil Referenz-Sensor sich mit Jahreszeit aendert.
+
+# ── Helper: Feuchte-Differenz ────────────────────────────────────────
+template:
+  - sensor:
+      - name: "Bad Feuchte-Differenz"  # DEPLOY: room name
+        unique_id: lia_05_bad_humidity_diff  # DEPLOY: unique_id
+        unit_of_measurement: "%"
+        icon: mdi:water-percent
+        state: >-
+          {% set room = states('sensor.bad_luftfeuchte') | float(none) %}
+          {% set ref = states('sensor.flur_luftfeuchte') | float(none) %}
+          {# DEPLOY: room humidity + reference humidity (Flur/Aussen) #}
+          {% if room is not none and ref is not none %}
+            {{ (room - ref) | round(1) }}
+          {% else %}
+            unavailable
+          {% endif %}
+
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  - id: lia_05_bad_diff_fan_on  # DEPLOY: lia_XX_RAUM_diff_fan_on
+    alias: "05 Bad — Luefter AN (Feuchte-Differenz)"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.bad_feuchte_differenz  # DEPLOY: diff sensor
+        above: 8  # DEPLOY: rising threshold (% Differenz)
+    conditions:
+      - condition: state
+        entity_id: switch.bad_luefter  # DEPLOY: fan entity
+        state: "off"
+    actions:
+      - action: switch.turn_on
+        target:
+          entity_id: switch.bad_luefter  # DEPLOY
+
+  - id: lia_05_bad_diff_fan_off  # DEPLOY: lia_XX_RAUM_diff_fan_off
+    alias: "05 Bad — Luefter AUS (Feuchte-Differenz)"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.bad_feuchte_differenz  # DEPLOY: diff sensor
+        below: 3  # DEPLOY: falling threshold (% — MUSS < rising sein!)
+        for:
+          minutes: 5  # DEPLOY: Nachlaufzeit (restart-safe am Trigger)
+    conditions:
+      - condition: state
+        entity_id: switch.bad_luefter  # DEPLOY: fan entity
+        state: "on"
+    actions:
+      # INFO: Nachlaufzeit via for: am Trigger statt delay (restart-safe, AP-01)
+      - action: switch.turn_off
+        target:
+          entity_id: switch.bad_luefter  # DEPLOY

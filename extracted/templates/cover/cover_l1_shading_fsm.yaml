@@ -1,0 +1,528 @@
+# INFO: LIA Muster — Beschattung FSM nach Sonnenstand (7-State FSM)
+# INFO: Domain: cover
+# INFO: Level: L1 (input_select State Machine)
+# INFO: Community-Equivalent: CCA Cover Control (175k Views) — als FSM
+# INFO: Pattern: Sun azimuth+elevation → shading position per window orientation
+# INFO: Prerequisite: cover mit Position, sun.sun (built-in), wind sensor
+#
+# States: IDLE, OPEN, SHADING, CLOSED, NIGHT, WIND_PROTECT, FROST_PROTECT
+# Prioritaet: WIND_PROTECT > FROST_PROTECT > SHADING > Schedule (OPEN/CLOSED/NIGHT)
+#
+# Transitions (Standard K.2):
+#   IDLE → OPEN : morning + elevation > threshold
+#   IDLE → CLOSED : evening + elevation < threshold
+#   OPEN → SHADING : sun_in_window + temp > threshold
+#   OPEN → WIND_PROTECT : wind > threshold
+#   OPEN → FROST_PROTECT : temp < frost threshold
+#   OPEN → CLOSED : evening
+#   SHADING → OPEN : sun_leaves_window
+#   SHADING → WIND_PROTECT : wind > threshold
+#   SHADING → CLOSED : evening
+#   CLOSED → OPEN : morning
+#   CLOSED → NIGHT : time > bedtime
+#   NIGHT → OPEN : morning
+#   WIND_PROTECT → OPEN : wind < recovery + sun not in window
+#   WIND_PROTECT → SHADING : wind < recovery + sun in window
+#   FROST_PROTECT → OPEN : temp > frost_recovery
+#
+# Each window has its own azimuth range where the sun causes glare.
+# Claude calculates the ranges based on window orientation.
+# Jedes Fenster hat einen eigenen Azimut-Bereich in dem die Sonne blendet.
+# Claude berechnet die Bereiche basierend auf der Fenster-Ausrichtung.
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_select:
+  lia_04_wz_cover_state:  # DEPLOY: lia_XX_RAUM_cover_state
+    name: "Wohnzimmer Rollladen Status"
+    options:
+      - idle
+      - open
+      - shading
+      - closed
+      - night
+      - wind_protect
+      - frost_protect
+    # INFO: Kein initial: — HA stellt letzten Wert aus .storage wieder her (AP-10)
+
+input_number:
+  lia_04_wz_shading_position:  # DEPLOY
+    name: "Wohnzimmer Beschattungs-Position"
+    min: 0
+    max: 100
+    step: 5
+    # No initial: — AP-10. Set default via HA UI or lia setup.
+    # Kein initial: — AP-10. Default via HA UI oder lia setup setzen.
+    # DEPLOY: shading position (0=zu, 100=offen, 40=Halbschatten)
+    unit_of_measurement: "%"
+
+# ── Automation ───────────────────────────────────────────────────────
+automation:
+  - id: lia_04_wz_cover_fsm  # DEPLOY: lia_XX_RAUM_cover_fsm
+    alias: "04 Wohnzimmer — Rollladen FSM"
+    description: "Beschattung nach Sonnenstand mit Wind-/Frost-Schutz (7-State FSM K.2)"
+    mode: queued
+    max: 5
+    triggers:
+      # Sun position changes
+      # Sonnenstand aendert sich
+      - trigger: state
+        entity_id: sun.sun
+        attribute: azimuth
+        id: sun_change
+        not_from:
+          - unavailable
+          - unknown
+      # Wind above threshold
+      # Wind ueber Schwelle
+      - trigger: numeric_state
+        entity_id: sensor.wind_geschwindigkeit  # DEPLOY: wind sensor (km/h)
+        above: 40  # DEPLOY: wind threshold
+        id: wind_high
+      # Wind below threshold (with hysteresis + duration)
+      # Wind unter Schwelle (mit Hysterese + Dauer)
+      - trigger: numeric_state
+        entity_id: sensor.wind_geschwindigkeit  # DEPLOY
+        below: 30  # DEPLOY: wind recovery threshold (Hysterese!)
+        for:
+          minutes: 10  # INFO: Wind muss 10min nachlassen
+        id: wind_low
+      # Wind sensor unavailable → defensive WIND_PROTECT
+      # Wind-Sensor unavailable → defensiv WIND_PROTECT
+      - trigger: state
+        entity_id: sensor.wind_geschwindigkeit  # DEPLOY: wind sensor
+        to: unavailable
+        id: wind_unavailable
+        not_from:
+          - unavailable
+          - unknown
+      # Morning open
+      # Morgen-Oeffnung
+      - trigger: numeric_state
+        entity_id: sun.sun
+        attribute: elevation
+        above: 2
+        id: morning
+      # Evening close
+      # Abend-Schliessung
+      - trigger: numeric_state
+        entity_id: sun.sun
+        attribute: elevation
+        below: -2
+        id: evening
+      # Night (bedtime)
+      # Nacht (Schlafenszeit)
+      - trigger: time
+        at: "22:30:00"  # DEPLOY: bedtime
+        id: bedtime
+      # OPTIONAL: Temperature trigger for shading
+      # INFO: Temperature can additionally control shading.
+      # Commented out because not every installation has an outdoor temp sensor.
+      # Uncomment if sensor.aussentemperatur is available.
+      # OPTIONAL: Temperatur-Trigger fuer Beschattung
+      # INFO: Temperatur kann zusaetzlich Beschattung steuern.
+      # Auskommentiert weil nicht jede Installation einen Aussen-Temp-Sensor hat.
+      # Entkommentieren wenn sensor.aussentemperatur vorhanden.
+      # - trigger: numeric_state
+      #   entity_id: sensor.aussentemperatur  # DEPLOY: outdoor temp sensor
+      #   above: 25  # DEPLOY: shading temperature threshold
+      #   id: temp_high
+      # - trigger: numeric_state
+      #   entity_id: sensor.aussentemperatur  # DEPLOY
+      #   below: 22  # DEPLOY: shading recovery threshold (Hysterese)
+      #   id: temp_low
+      # Frost trigger
+      # Frost-Trigger
+      - trigger: numeric_state
+        entity_id: sensor.aussentemperatur  # DEPLOY: outdoor temp sensor
+        below: 2  # DEPLOY: frost threshold
+        id: frost
+      # Frost recovery
+      # Frost Recovery
+      - trigger: numeric_state
+        entity_id: sensor.aussentemperatur  # DEPLOY
+        above: 5  # DEPLOY: frost recovery threshold (Hysterese)
+        for:
+          minutes: 30  # INFO: Temperatur muss 30min ueber Schwelle bleiben
+        id: frost_recovery
+      # HA restart recovery
+      # HA-Restart Recovery
+      - trigger: homeassistant
+        event: start
+        id: ha_restart
+    conditions: []
+    actions:
+      - variables:
+          state: "{{ states('input_select.lia_04_wz_cover_state') }}"
+          azimuth: "{{ state_attr('sun.sun', 'azimuth') | float(0) }}"
+          elevation: "{{ state_attr('sun.sun', 'elevation') | float(0) }}"
+          # DEPLOY: Fenster-Azimut-Bereich (wann blendet die Sonne?)
+          # Suedwest-Fenster: 200-280°, Suedost: 100-200°, Sued: 150-240°
+          # INFO: Fuer Nord-Fenster (z.B. 340-20°) azimuth_min > azimuth_max setzen
+          #        → OR-Logik greift automatisch (Wraparound)
+          azimuth_min: 200  # DEPLOY: Beginn des Blendbereichs
+          azimuth_max: 280  # DEPLOY: Ende des Blendbereichs
+          elevation_min: 15  # DEPLOY: Mindest-Elevation fuer Blendung
+          shading_pos: "{{ states('input_number.lia_04_wz_shading_position') | int(40) }}"
+          wind_speed: "{{ states('sensor.wind_geschwindigkeit') | float(0) }}"
+          wind_available: "{{ states('sensor.wind_geschwindigkeit') not in ['unavailable', 'unknown'] }}"
+          # INFO: Azimut-Wraparound fuer Nord-Fenster (340-20°)
+          # Wenn azimuth_min > azimuth_max → OR-Logik statt AND
+          sun_in_window: >-
+            {% if azimuth_min <= azimuth_max %}
+              {{ azimuth >= azimuth_min and azimuth <= azimuth_max
+                 and elevation >= elevation_min }}
+            {% else %}
+              {{ (azimuth >= azimuth_min or azimuth <= azimuth_max)
+                 and elevation >= elevation_min }}
+            {% endif %}
+      - choose:
+          # ── HIGHEST PRIORITY: Wind sensor unavailable → defensive WIND_PROTECT ──
+          # ── HOECHSTE PRIORITAET: Wind-Sensor unavailable → defensiv WIND_PROTECT ──
+          # INFO: CG HIGH Fix — kein Windsensor = kein Windschutz = Sturmschaden
+          - conditions:
+              - condition: trigger
+                id: wind_unavailable
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_cover_state  # DEPLOY
+                data:
+                  option: wind_protect
+              - action: cover.set_cover_position
+                target:
+                  entity_id: cover.wohnzimmer_rollladen  # DEPLOY: cover entity
+                data:
+                  position: 100  # INFO: Komplett offen bei Wind (Markise einfahren)
+              - action: persistent_notification.create
+                data:
+                  title: "Wind-Sensor nicht erreichbar"
+                  message: "Rollladen in Wind-Schutz-Position. Sensor pruefen!"
+                  notification_id: lia_04_wz_wind_unavailable  # DEPLOY
+
+          # ── Wind above threshold → WIND_PROTECT ─────────
+          # ── Wind ueber Schwelle → WIND_PROTECT ─────────
+          - conditions:
+              - condition: trigger
+                id: wind_high
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_cover_state  # DEPLOY
+                data:
+                  option: wind_protect
+              - action: cover.set_cover_position
+                target:
+                  entity_id: cover.wohnzimmer_rollladen  # DEPLOY: cover entity
+                data:
+                  position: 100  # INFO: Komplett offen bei Wind (Markise einfahren)
+
+          # ── Frost → FROST_PROTECT ──────────────────────
+          # INFO: Only from OPEN (shutter open during frost → frost protection)
+          # INFO: Nur von OPEN (Rollladen offen bei Frost → Frost-Schutz)
+          - conditions:
+              - condition: trigger
+                id: frost
+              - condition: template
+                value_template: "{{ state == 'open' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_cover_state  # DEPLOY
+                data:
+                  option: frost_protect
+              - action: cover.set_cover_position
+                target:
+                  entity_id: cover.wohnzimmer_rollladen  # DEPLOY
+                data:
+                  position: 0  # INFO: Zu bei Frost (Waermedaemmung)
+
+          # ── Frost recovery → OPEN ──────────────────────
+          # ── Frost Recovery → OPEN ──────────────────────
+          - conditions:
+              - condition: trigger
+                id: frost_recovery
+              - condition: template
+                value_template: "{{ state == 'frost_protect' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_cover_state  # DEPLOY
+                data:
+                  option: open
+              - action: cover.set_cover_position
+                target:
+                  entity_id: cover.wohnzimmer_rollladen  # DEPLOY
+                data:
+                  position: 100
+
+          # ── Wind subsiding → return to appropriate state ──
+          # ── Wind nachlassen → zurueck zum passenden Zustand ──
+          - conditions:
+              - condition: trigger
+                id: wind_low
+              - condition: template
+                value_template: "{{ state == 'wind_protect' }}"
+            sequence:
+              - choose:
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ sun_in_window }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_04_wz_cover_state  # DEPLOY
+                        data:
+                          option: shading
+                      - action: cover.set_cover_position
+                        target:
+                          entity_id: cover.wohnzimmer_rollladen  # DEPLOY
+                        data:
+                          position: "{{ shading_pos }}"
+                default:
+                  - action: input_select.select_option
+                    target:
+                      entity_id: input_select.lia_04_wz_cover_state  # DEPLOY
+                    data:
+                      option: open
+                  - action: cover.set_cover_position
+                    target:
+                      entity_id: cover.wohnzimmer_rollladen  # DEPLOY
+                    data:
+                      position: 100
+
+          # ── Sun in window → SHADING ────────────────────
+          # ── Sonne im Fenster → SHADING ────────────────
+          - conditions:
+              - condition: trigger
+                id: sun_change
+              - condition: template
+                value_template: >-
+                  {{ sun_in_window
+                     and state in ['open', 'idle']
+                     and state != 'shading' }}
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_cover_state  # DEPLOY
+                data:
+                  option: shading
+              - action: cover.set_cover_position
+                target:
+                  entity_id: cover.wohnzimmer_rollladen  # DEPLOY
+                data:
+                  position: "{{ shading_pos }}"
+
+          # ── Sun no longer in window → OPEN ────────────
+          # ── Sonne nicht mehr im Fenster → OPEN ────────
+          - conditions:
+              - condition: trigger
+                id: sun_change
+              - condition: template
+                value_template: "{{ not sun_in_window and state == 'shading' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_cover_state  # DEPLOY
+                data:
+                  option: open
+              - action: cover.set_cover_position
+                target:
+                  entity_id: cover.wohnzimmer_rollladen  # DEPLOY
+                data:
+                  position: 100
+
+          # ── Morning → OPEN ─────────────────────────────
+          # ── Morgen → OPEN ──────────────────────────────
+          - conditions:
+              - condition: trigger
+                id: morning
+              - condition: time
+                after: "06:00:00"  # DEPLOY: earliest open
+                before: "09:00:00"  # DEPLOY: latest open
+              - condition: template
+                value_template: "{{ state not in ['wind_protect', 'frost_protect'] }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_cover_state  # DEPLOY
+                data:
+                  option: open
+              - action: cover.set_cover_position
+                target:
+                  entity_id: cover.wohnzimmer_rollladen  # DEPLOY
+                data:
+                  position: 100
+
+          # ── Evening → CLOSED ───────────────────────────
+          # ── Abend → CLOSED ─────────────────────────────
+          - conditions:
+              - condition: trigger
+                id: evening
+              - condition: template
+                value_template: "{{ state not in ['wind_protect', 'frost_protect', 'night'] }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_cover_state  # DEPLOY
+                data:
+                  option: closed
+              - action: cover.set_cover_position
+                target:
+                  entity_id: cover.wohnzimmer_rollladen  # DEPLOY
+                data:
+                  position: 0
+
+          # ── Bedtime → NIGHT ────────────────────────────
+          # ── Schlafenszeit → NIGHT ──────────────────────
+          - conditions:
+              - condition: trigger
+                id: bedtime
+              - condition: template
+                value_template: "{{ state == 'closed' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_cover_state  # DEPLOY
+                data:
+                  option: night
+              # INFO: Position bleibt 0 (schon geschlossen)
+
+          # ── HA restart → full reconciliation ─────────────────
+          # INFO: Check order: wind FIRST, then frost, then sun position
+          # ── HA-Restart → Vollstaendige Reconciliation ──────────
+          # INFO: Pruef-Reihenfolge: Wind ZUERST, dann Frost, dann Sonnenstand
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              - delay:
+                  seconds: 30  # INFO: Warte auf Sensor-Init
+              - variables:
+                  azimuth_now: "{{ state_attr('sun.sun', 'azimuth') | float(0) }}"
+                  elevation_now: "{{ state_attr('sun.sun', 'elevation') | float(0) }}"
+                  wind_now: "{{ states('sensor.wind_geschwindigkeit') | float(0) }}"
+                  wind_ok: "{{ states('sensor.wind_geschwindigkeit') not in ['unavailable', 'unknown'] }}"
+                  temp_now: "{{ states('sensor.aussentemperatur') | float(10) }}"
+                  restart_state: "{{ states('input_select.lia_04_wz_cover_state') }}"
+                  sun_active: >-
+                    {% if azimuth_min <= azimuth_max %}
+                      {{ azimuth_now >= azimuth_min and azimuth_now <= azimuth_max
+                         and elevation_now >= elevation_min }}
+                    {% else %}
+                      {{ (azimuth_now >= azimuth_min or azimuth_now <= azimuth_max)
+                         and elevation_now >= elevation_min }}
+                    {% endif %}
+              - choose:
+                  # ── WIND FIRST: sensor unavailable → defensive WIND_PROTECT ──
+                  # ── WIND ZUERST: Sensor unavailable → defensiv WIND_PROTECT ──
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ not wind_ok }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_04_wz_cover_state  # DEPLOY
+                        data:
+                          option: wind_protect
+                      - action: cover.set_cover_position
+                        target:
+                          entity_id: cover.wohnzimmer_rollladen  # DEPLOY
+                        data:
+                          position: 100
+                      - action: persistent_notification.create
+                        data:
+                          title: "Wind-Sensor nach Restart nicht erreichbar"
+                          message: "Rollladen in Wind-Schutz-Position. Sensor pruefen!"
+                          notification_id: lia_04_wz_wind_unavailable  # DEPLOY
+
+                  # ── Wind above threshold → WIND_PROTECT ──
+                  # ── Wind ueber Schwelle → WIND_PROTECT ──
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ wind_now > 40 }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_04_wz_cover_state  # DEPLOY
+                        data:
+                          option: wind_protect
+                      - action: cover.set_cover_position
+                        target:
+                          entity_id: cover.wohnzimmer_rollladen  # DEPLOY
+                        data:
+                          position: 100
+
+                  # ── Frost → FROST_PROTECT ──
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ temp_now < 2 }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_04_wz_cover_state  # DEPLOY
+                        data:
+                          option: frost_protect
+                      - action: cover.set_cover_position
+                        target:
+                          entity_id: cover.wohnzimmer_rollladen  # DEPLOY
+                        data:
+                          position: 0
+
+                  # ── Night → CLOSED/NIGHT ──
+                  # ── Nacht → CLOSED/NIGHT ──
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ elevation_now < -2 }}"
+                    sequence:
+                      - choose:
+                          - conditions:
+                              - condition: time
+                                after: "22:30:00"  # DEPLOY: bedtime
+                            sequence:
+                              - action: input_select.select_option
+                                target:
+                                  entity_id: input_select.lia_04_wz_cover_state  # DEPLOY
+                                data:
+                                  option: night
+                        default:
+                          - action: input_select.select_option
+                            target:
+                              entity_id: input_select.lia_04_wz_cover_state  # DEPLOY
+                            data:
+                              option: closed
+                      - action: cover.set_cover_position
+                        target:
+                          entity_id: cover.wohnzimmer_rollladen  # DEPLOY
+                        data:
+                          position: 0
+
+                  # ── Sun in window → SHADING ──
+                  # ── Sonne im Fenster → SHADING ──
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ sun_active }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_04_wz_cover_state  # DEPLOY
+                        data:
+                          option: shading
+                      - action: cover.set_cover_position
+                        target:
+                          entity_id: cover.wohnzimmer_rollladen  # DEPLOY
+                        data:
+                          position: "{{ shading_pos }}"
+
+                default:
+                  # ── Daytime, no glare → OPEN ──
+                  # ── Tag, keine Blendung → OPEN ──
+                  - action: input_select.select_option
+                    target:
+                      entity_id: input_select.lia_04_wz_cover_state  # DEPLOY
+                    data:
+                      option: open
+                  - action: cover.set_cover_position
+                    target:
+                      entity_id: cover.wohnzimmer_rollladen  # DEPLOY
+                    data:
+                      position: 100

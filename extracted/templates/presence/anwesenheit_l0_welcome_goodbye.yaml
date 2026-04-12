@@ -1,0 +1,194 @@
+# INFO: LIA Muster — Willkommen/Tschuess Automation
+# INFO: Domain: anwesenheit
+# INFO: Level: L0
+# INFO: Pattern: House Mode home → Welcome Actions, House Mode away → Goodbye Actions
+# INFO: Prerequisite: anwesenheit_l1_house_mode_fsm (input_select.lia_house_mode)
+# INFO: Community-Equivalent: Welcome Home / Goodbye Script (Community staple)
+#
+# Reacts to the central house mode (no own presence logic → DRY).
+# Reagiert auf den zentralen Haus-Modus (nicht eigene Presence-Logik → DRY).
+# Prerequisite: anwesenheit_l1_house_mode_fsm.yaml must be deployed.
+# Voraussetzung: anwesenheit_l1_house_mode_fsm.yaml muss deployed sein.
+#
+# Welcome (away → home):
+# - TTS "Welcome home"
+# - TTS "Willkommen zu Hause"
+# - Hallway light on (when dark)
+# - Flur-Licht an (wenn dunkel)
+# - Heating to comfort
+# - Heizung Comfort
+#
+# Goodbye (home → away):
+# - TTS "Goodbye"
+# - TTS "Tschuess"
+# - All lights off
+# - Alle Lichter aus
+# - Heating to Eco/Away
+# - Heizung Eco/Away
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_boolean:
+  lia_welcome_goodbye_aktiv:
+    name: "Willkommen/Tschuess aktiv"
+    icon: mdi:hand-wave
+
+  lia_welcome_tts_aktiv:
+    name: "TTS Ansagen aktiv"
+    icon: mdi:text-to-speech
+    # INFO: TTS separat abschaltbar (z.B. nachts stoerend)
+
+timer:
+  lia_welcome_cooldown:
+    name: "Welcome Cooldown"
+    duration: "00:05:00"  # INFO: Verhindert mehrfaches Welcome bei Tuer auf/zu
+    restore: true
+
+# ── Automation: Welcome ──────────────────────────────────────────────
+# ── Automation: Willkommen ───────────────────────────────────────────
+automation:
+  - id: lia_welcome_home
+    alias: "Anwesenheit — Willkommen zu Hause"
+    description: "Aktionen wenn jemand nach Hause kommt (away/sleep → home)"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_select.lia_house_mode
+        to: "home"
+        from:
+          - away
+          - sleep
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_welcome_goodbye_aktiv
+        state: "on"
+      # Cooldown: no welcome if one just occurred
+      # Cooldown: kein Welcome wenn gerade erst eins war
+      - condition: state
+        entity_id: timer.lia_welcome_cooldown
+        state: idle
+    actions:
+      # Start cooldown
+      # Cooldown starten
+      - action: timer.cancel
+        target:
+          entity_id: timer.lia_welcome_cooldown
+      - action: timer.start
+        target:
+          entity_id: timer.lia_welcome_cooldown
+
+      # 1. TTS announcement (if active)
+      # 1. TTS Ansage (wenn aktiv)
+      - if:
+          - condition: state
+            entity_id: input_boolean.lia_welcome_tts_aktiv
+            state: "on"
+        then:
+          - action: tts.speak
+            target:
+              entity_id: tts.google_translate_say  # DEPLOY: TTS engine entity
+            data:
+              media_player_entity_id: media_player.flur_speaker  # DEPLOY: speaker entity
+              message: "Willkommen zu Hause"
+              # DEPLOY: Sprache anpassen wenn nicht Deutsch
+              # language: "de"
+
+      # 2. Hallway light on (when dark)
+      # 2. Flur-Licht an (wenn dunkel)
+      - if:
+          - condition: numeric_state
+            entity_id: sensor.flur_helligkeit  # DEPLOY: lux sensor (oder sun.sun below_horizon)
+            below: 50  # DEPLOY: lux threshold
+        then:
+          - action: light.turn_on
+            target:
+              entity_id: light.flur_decke  # DEPLOY: entry light
+            data:
+              brightness_pct: 80
+
+      # 3. Heating comfort (if not summer)
+      # 3. Heizung Comfort (wenn nicht Sommer)
+      # OPTIONAL: Only if outside temperature < 18°C
+      # OPTIONAL: Nur wenn Aussentemperatur < 18°C
+      # - if:
+      #     - condition: numeric_state
+      #       entity_id: sensor.aussentemperatur  # DEPLOY
+      #       below: 18
+      #   then:
+      #     - action: climate.set_preset_mode
+      #       target:
+      #         entity_id: climate.wohnzimmer_heizung  # DEPLOY
+      #       data:
+      #         preset_mode: comfort
+
+  # ── Automation: Goodbye ────────────────────────────────────────────
+  # ── Automation: Tschuess ───────────────────────────────────────────
+  - id: lia_goodbye
+    alias: "Anwesenheit — Tschuess"
+    description: "Aktionen wenn alle das Haus verlassen (home → away)"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_select.lia_house_mode
+        to: "away"
+        from: "home"
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_welcome_goodbye_aktiv
+        state: "on"
+    actions:
+      # 1. TTS announcement (if active)
+      # 1. TTS Ansage (wenn aktiv)
+      - if:
+          - condition: state
+            entity_id: input_boolean.lia_welcome_tts_aktiv
+            state: "on"
+        then:
+          - action: tts.speak
+            target:
+              entity_id: tts.google_translate_say  # DEPLOY: TTS engine entity
+            data:
+              media_player_entity_id: media_player.flur_speaker  # DEPLOY: speaker entity
+              message: "Tschuess, bis spaeter"
+
+      # 2. All lights off
+      # 2. Alle Lichter aus
+      - action: light.turn_off
+        target:
+          # DEPLOY: Licht-Gruppen oder einzelne Entities
+          entity_id:
+            - light.wohnzimmer_decke   # DEPLOY
+            - light.flur_decke         # DEPLOY
+            - light.kueche_decke       # DEPLOY
+            # DEPLOY: Claude fuegt alle relevanten Lichter aus lia inventory hinzu
+
+      # 3. Heating Eco/Away
+      # 3. Heizung Eco/Away
+      # OPTIONAL: Delegate to heizung_l0_schedule_presence (if deployed)
+      # OPTIONAL: An heizung_l0_schedule_presence delegieren (wenn deployed)
+      # Via house_mode=away the heating automation reacts automatically.
+      # Durch house_mode=away reagiert die Heizungs-Automation automatisch.
+      # Only needed if NO separate heating automation is deployed:
+      # Nur noetig wenn KEINE separate Heizungs-Automation deployed ist:
+      # - action: climate.set_preset_mode
+      #   target:
+      #     entity_id:
+      #       - climate.wohnzimmer_heizung  # DEPLOY
+      #       - climate.bad_heizung          # DEPLOY
+      #   data:
+      #     preset_mode: eco
+
+      # 4. OPTIONAL: Safety check notification
+      # 4. OPTIONAL: Sicherheits-Check Notification
+      - action: persistent_notification.create
+        data:
+          title: "👋 Haus verlassen"
+          message: >-
+            {{ now().strftime('%H:%M') }} — Alle weg.
+            Lichter aus{{ ', Heizung Eco' if states.climate | list | length > 0 else '' }}.
+          notification_id: lia_goodbye

@@ -1,0 +1,75 @@
+# INFO: LIA Muster — Taegliches Backup mit Rotation
+# INFO: Domain: system
+# INFO: Level: L0
+# INFO: Community-Equivalent: Automated Daily Backups (jcwillox, 96k Views)
+# INFO: Pattern: Taeglich Backup erstellen, alte loeschen (Tiered Retention)
+# INFO: Prerequisite: HAOS (Supervisor Backup API)
+#
+# Retention strategy:
+# Retention-Strategie:
+# - Daily: keep 7 days
+# - Taeglich: 7 Tage behalten
+# - Weekly (Monday): keep 4 weeks
+# - Woechtentlich (Montag): 4 Wochen behalten
+# - Monthly (1st of month): keep 12 months
+# - Monatlich (1. des Monats): 12 Monate behalten
+
+automation:
+  - id: lia_backup_daily
+    alias: "System — Taegliches Backup"
+    description: "Erstellt taeglich ein Backup und loescht alte nach Retention-Policy"
+    mode: single
+    triggers:
+      - trigger: time
+        at: "02:30:00"  # DEPLOY: Backup-Zeitpunkt (nachts, wenig Aktivitaet)
+    conditions: []
+    actions:
+      - variables:
+          # Determine backup type
+          # Backup-Typ bestimmen
+          today: "{{ now().strftime('%A') }}"
+          day: "{{ now().day }}"
+          is_monday: "{{ today == 'Monday' }}"
+          is_first: "{{ day | int == 1 }}"
+          backup_name: >-
+            {% if is_first %}
+              LIA Monthly {{ now().strftime('%Y-%m') }}
+            {% elif is_monday %}
+              LIA Weekly {{ now().strftime('%Y-W%W') }}
+            {% else %}
+              LIA Daily {{ now().strftime('%Y-%m-%d') }}
+            {% endif %}
+          keep_days: >-
+            {% if is_first %}365
+            {% elif is_monday %}30
+            {% else %}7{% endif %}
+
+      # 1. Create backup
+      # 1. Backup erstellen
+      - action: hassio.backup_full
+        data:
+          name: "{{ backup_name }}"
+          compressed: true
+
+      # 2. Delete old backups
+      # 2. Alte Backups loeschen
+      # WARNING: Rotation is NOT implemented in this automation.
+      # ACHTUNG: Rotation ist NICHT in dieser Automation implementiert.
+      # HA has no native "delete old backups" action.
+      # HA hat keine native "delete old backups" Action.
+      # Options for real rotation:
+      # Optionen fuer echte Rotation:
+      #   a) HACS auto_backup integration (recommended)
+      #   a) HACS auto_backup Integration (empfohlen)
+      #   b) Shell command via Supervisor API (curl DELETE)
+      #   b) Shell-Command per Supervisor API (curl DELETE)
+      #   c) Check manually — backups accumulate without rotation!
+      #   c) Manuell pruefen — Backups haeufen sich ohne Rotation!
+
+      # 3. Notification on success
+      # 3. Notification bei Erfolg
+      - action: persistent_notification.create
+        data:
+          title: "✅ Backup erstellt"
+          message: "{{ backup_name }} — Retention: {{ keep_days }} Tage"
+          notification_id: lia_backup_status

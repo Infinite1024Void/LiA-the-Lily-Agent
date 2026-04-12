@@ -1,0 +1,119 @@
+# OPTIONAL: If Keymaster (HACS) is installed, automatic code
+# assignment and guest codes can be added.
+# This pattern controls only lock/unlock — Keymaster manages the codes.
+# OPTIONAL: Wenn Keymaster (HACS) installiert ist, können
+# automatische Code-Vergabe und Gäste-Codes ergänzt werden.
+# Dieses Muster steuert nur lock/unlock — Keymaster verwaltet die Codes.
+#
+# INFO: LIA Muster — Nacht-/Schlaf-Schloss
+# INFO: Domain: sicherheit
+# INFO: Level: L0 (stateless)
+# INFO: Pattern: Sleep-Mode oder 23:00 → lock. Home-Mode + Morgens → unlock (optional).
+# INFO: Prerequisite: lock entity, input_select (house_mode) oder person
+#
+# Notification when door is still open (unlocked) at 23:00.
+# Morning unlock is optional (commented out).
+# Notification wenn Tuer um 23:00 noch offen (unlocked).
+# Unlock am Morgen ist optional (auskommentiert).
+
+# ── Automations ──────────────────────────────────────────────────────
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  - id: lia_haustuer_lock_night  # DEPLOY: lia_XX_lock_night
+    alias: "Haustuer — Nacht abschliessen"  # DEPLOY: door name
+    description: "Haustuer bei Schlafmodus oder ab 23:00 abschliessen"
+    mode: single
+    triggers:
+      # Trigger 1: House mode changes to sleep
+      # Trigger 1: Haus-Modus wechselt zu sleep
+      - trigger: state
+        entity_id: input_select.house_mode  # DEPLOY: house mode entity
+        to: "sleep"
+        id: sleep_mode
+        not_from:
+          - unavailable
+          - unknown
+      # Trigger 2: Time-based at 23:00
+      # Trigger 2: Zeitgesteuert um 23:00
+      - trigger: time
+        at: "23:00:00"  # DEPLOY: lock time
+        id: night_time
+    conditions: []
+    actions:
+      - choose:
+          # ── Door already locked → do nothing ──
+          # ── Tuer bereits abgeschlossen → nichts tun ──
+          - conditions:
+              - condition: state
+                entity_id: lock.haustuer  # DEPLOY: lock entity
+                state: "locked"
+            sequence: []
+        # ── Door unlocked → lock + notify ──
+        # ── Tuer offen → abschliessen + benachrichtigen ──
+        default:
+          - action: lock.lock
+            target:
+              entity_id: lock.haustuer  # DEPLOY: lock entity
+          - action: notify.mobile_app_andy  # DEPLOY: notification target
+            data:
+              title: "Haustuer abgeschlossen"
+              message: >-
+                {% if trigger.id == 'sleep_mode' %}Schlafmodus aktiviert
+                {% else %}Automatisch um 23:00{% endif %}
+                — Haustuer wurde abgeschlossen.
+
+  - id: lia_haustuer_lock_check  # DEPLOY: lia_XX_lock_check
+    alias: "Haustuer — Offen-Warnung 23:00"  # DEPLOY: door name
+    description: "Warnung wenn Haustuer um 23:00 noch offen ist"
+    mode: single
+    triggers:
+      - trigger: time
+        at: "23:00:00"  # DEPLOY: check time (same as lock time)
+    conditions:
+      - condition: state
+        entity_id: lock.haustuer  # DEPLOY: lock entity
+        state: "unlocked"
+    actions:
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "Haustuer offen!"
+          message: "Die Haustuer ist um 23:00 noch nicht abgeschlossen. Wird jetzt verriegelt."
+          data:
+            # iOS
+            push:
+              sound:
+                name: default
+                critical: 0
+                volume: 0.8
+            # Android
+            priority: high
+            ttl: 0
+
+  # OPTIONAL: Unlock in the morning
+  # OPTIONAL: Morgens aufschliessen
+  # - id: lia_haustuer_unlock_morning  # DEPLOY: lia_XX_unlock_morning
+  #   alias: "Haustuer — Morgens aufschliessen"
+  #   description: "Haustuer bei Home-Modus am Morgen aufschliessen"
+  #   mode: single
+  #   triggers:
+  #     - trigger: state
+  #       entity_id: input_select.house_mode  # DEPLOY
+  #       to: "home"
+  #       not_from:
+  #         - unavailable
+  #         - unknown
+  #   conditions:
+  #     - condition: time
+  #       after: "06:00:00"   # DEPLOY: earliest unlock
+  #       before: "10:00:00"  # DEPLOY: latest unlock
+  #     - condition: state
+  #       entity_id: lock.haustuer  # DEPLOY
+  #       state: "locked"
+  #   actions:
+  #     - action: lock.unlock
+  #       target:
+  #         entity_id: lock.haustuer  # DEPLOY
+  #     - action: notify.mobile_app_andy  # DEPLOY
+  #       data:
+  #         title: "Haustuer aufgeschlossen"
+  #         message: "Home-Modus — Haustuer wurde aufgeschlossen."

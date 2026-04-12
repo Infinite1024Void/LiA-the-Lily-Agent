@@ -1,0 +1,65 @@
+# INFO: LIA Muster — Geraet fertig (Simple Power-Threshold)
+# INFO: Domain: geraete
+# INFO: Level: L0 (stateless — kein input_select)
+# INFO: Community-Equivalent: Appliance Finish (sbyx, 224k Views)
+# INFO: Pattern: Power > start_threshold → wait → Power < finish_threshold → Notification
+# INFO: Prerequisite: sensor (power W) von Smart Plug
+#
+# Simplest variant: Detects start and waits for finish.
+# Einfachste Variante: Erkennt Start und wartet auf Ende.
+# For state tracking (dashboard, pause detection): geraete_l1_appliance_fsm.yaml
+# Fuer State-Tracking (Dashboard, Pause-Erkennung): geraete_l1_appliance_fsm.yaml
+
+automation:
+  - id: lia_waschmaschine_fertig  # DEPLOY: lia_XX_DEVICE_fertig
+    alias: "Waschmaschine — Fertig-Meldung"  # DEPLOY: device name
+    description: "Benachrichtigt wenn Geraet fertig ist (Power-basiert)"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.waschmaschine_power  # DEPLOY: power sensor (W)
+        above: 10  # DEPLOY: start threshold (Watts when running)
+        for:
+          minutes: 2  # DEPLOY: start stabilization
+    conditions: []
+    actions:
+      # OPTIONAL: Start notification
+      # OPTIONAL: Start-Notification
+      # - action: persistent_notification.create
+      #   data:
+      #     title: "🧺 Waschmaschine gestartet"
+      #     message: "Geraet laeuft..."
+      #     notification_id: lia_appliance_running
+
+      # Wait until power drops below finish threshold
+      # Warten bis Leistung unter Finish-Schwelle faellt
+      # INFO: wait_for_trigger ueberlebt HA-Restart NICHT (D-10).
+      # For restart-safe appliance detection: use geraete_l1_appliance_fsm.yaml.
+      # Fuer restart-safe Appliance-Detection: geraete_l1_appliance_fsm.yaml verwenden.
+      - wait_for_trigger:
+          - trigger: numeric_state
+            entity_id: sensor.waschmaschine_power  # DEPLOY: same power sensor
+            below: 3  # DEPLOY: finish threshold (Watts when idle)
+            for:
+              minutes: 5  # DEPLOY: finish stabilization (Waschmaschine pausiert kurz!)
+        timeout:
+          hours: 4  # INFO: Max-Laufzeit Sicherheit
+        continue_on_timeout: true
+
+      # Finish notification
+      # Fertig-Notification
+      - action: persistent_notification.create
+        data:
+          title: "🧺 Waschmaschine fertig"  # DEPLOY: device name
+          message: >-
+            {% if wait.trigger %}
+              Waesche ist fertig — bitte rausholen!
+            {% else %}
+              Waschmaschine laeuft seit 4+ Stunden — bitte pruefen.
+            {% endif %}
+          notification_id: lia_appliance_done
+      # OPTIONAL: Mobile Push
+      # - action: notify.mobile_app  # DEPLOY
+      #   data:
+      #     title: "Waschmaschine fertig"
+      #     message: "Waesche rausholen!"

@@ -1,0 +1,94 @@
+# l1_motion_light_single.yaml
+# L1 — Bewegungslicht als EINE Automation (wait_for_trigger Pattern)
+# lily-agent
+#
+# Vorteil gegenueber L0 Split:
+#   - Eine Automation statt zwei (kein Double-Toggle-Risiko)
+#   - mode: restart startet Timeout bei jedem Re-Trigger neu
+#   - wait_for_trigger wartet auf echtes "off" vom Sensor
+#   - HA-Restart-Recovery: prueft State nach Neustart
+#   - Optional: Lux-Guard, Dim-before-Off
+#
+# Quelle: HA Built-in Motion Light Blueprint + Sensor Light (565K Views)
+#
+# ANPASSEN:
+#   XX    → Raumkuerzel (01, 02, 04 ...)
+#   RAUM  → Raumname (Flur, Kueche ...)
+#   <motion_sensor>  → binary_sensor.XX_RAUM_motion
+#   <light_entity>   → light.XX_RAUM_decke (oder [light.a, light.b])
+#   <no_motion_sec>  → Sekunden nach letztem "off" bis Licht aus (Default: 120)
+#
+# OPTIONAL:
+#   <lux_sensor>     → sensor.XX_RAUM_lux (entfernen wenn kein Lux-Sensor)
+#   <lux_threshold>  → Lux-Schwelle (typisch: 30-50)
+#
+# Dim-before-Off: standardmaessig DEAKTIVIERT.
+#   Aktivieren: dim_before_off Kommentare entfernen.
+#   Sinnvoll bei: schlechter Sensorabdeckung, lange Aufenthaltsdauer.
+#   Nicht noetig bei: korrektem Grace-Timer, guter Sensorposition.
+#
+# Migration: L1 → L2 (input_select fuer Override-States + Taster)
+# smarthomelily | GNU GPL v3
+
+- id: "l1_XX_RAUM_motion_light"
+  alias: "XX RAUM Bewegungslicht"
+  description: "L1 — Licht bei Bewegung, aus nach Timeout"
+  mode: restart
+  max_exceeded: silent
+
+  triggers:
+    # Bewegung erkannt
+    - trigger: state
+      id: "motion_on"
+      entity_id: <motion_sensor>
+      to: "on"
+      not_from:
+        - unavailable
+        - unknown
+    # HA Restart — State neu bewerten
+    - trigger: homeassistant
+      id: "ha_restart"
+      event: start
+
+  conditions:
+    # Lux-Guard (entfernen wenn kein Lux-Sensor vorhanden)
+    - condition: numeric_state
+      entity_id: <lux_sensor>
+      below: <lux_threshold>
+    # Alternative: Sun statt Lux (auskommentieren wenn Lux-Sensor vorhanden)
+    # - condition: state
+    #   entity_id: sun.sun
+    #   state: below_horizon
+
+  actions:
+    # Licht an
+    - action: light.turn_on
+      target:
+        entity_id: <light_entity>
+
+    # Warten bis Sensor "off" meldet
+    - wait_for_trigger:
+        - trigger: state
+          entity_id: <motion_sensor>
+          to: "off"
+      timeout: "01:00:00"
+      continue_on_timeout: true
+
+    # Nachlaufzeit — bei jedem neuen Trigger startet mode:restart hier neu
+    - delay:
+        seconds: <no_motion_sec>
+
+    # --- Dim-before-Off (OPTIONAL — standardmaessig deaktiviert) ---
+    # Aktivieren: Kommentare vor den naechsten 4 Zeilen entfernen
+    # - action: light.turn_on
+    #   target:
+    #     entity_id: <light_entity>
+    #   data:
+    #     brightness_pct: 20
+    #     transition: 3
+    # - delay: "00:00:15"
+
+    # Licht aus
+    - action: light.turn_off
+      target:
+        entity_id: <light_entity>

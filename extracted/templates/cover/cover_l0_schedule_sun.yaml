@@ -1,0 +1,69 @@
+# INFO: LIA Muster — Rollladen Zeitplan + Sonne
+# INFO: Domain: cover
+# INFO: Level: L0
+# INFO: Community-Equivalent: Cover Schedule + Sun (diverse, Teil von CCA 175k Views)
+# INFO: Pattern: Morgen: Sun-based open, Abend: Sun-based close, Zeitguards
+# INFO: Prerequisite: cover entity mit Position-Support
+#
+# Simplest roller shutter control:
+# - Open in the morning at sunrise (with min/max time guards)
+# - Close in the evening at sunset (with min/max time guards)
+# Einfachste Rollladensteuerung:
+# - Morgens oeffnen bei Sonnenaufgang (mit Mindest-/Hoechstzeit)
+# - Abends schliessen bei Sonnenuntergang (mit Mindest-/Hoechstzeit)
+
+automation:
+  - id: lia_04_wohnzimmer_rollladen_auf  # DEPLOY: lia_XX_RAUM_rollladen_auf
+    alias: "04 Wohnzimmer — Rollladen AUF"  # DEPLOY: room name
+    description: "Rollladen bei Sonnenaufgang oeffnen (mit Zeitguards)"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sun.sun
+        attribute: elevation
+        above: 2  # DEPLOY: elevation threshold for morning open
+    conditions:
+      # Time guard: not before 06:00 and not after 09:00
+      # Zeitguard: Nicht vor 06:00 und nicht nach 09:00
+      - condition: time
+        after: "06:00:00"   # DEPLOY: earliest open time
+        before: "09:00:00"  # DEPLOY: latest open time
+      # Only when shutter is closed
+      # Nur wenn Rollladen geschlossen
+      - condition: numeric_state
+        entity_id: cover.wohnzimmer_rollladen  # DEPLOY: cover entity
+        attribute: current_position
+        below: 50  # INFO: < 50% = groesstenteils geschlossen
+    actions:
+      - action: cover.set_cover_position
+        target:
+          entity_id: cover.wohnzimmer_rollladen  # DEPLOY: cover entity
+        data:
+          position: 100  # INFO: 100% = komplett offen
+
+  - id: lia_04_wohnzimmer_rollladen_zu  # DEPLOY: lia_XX_RAUM_rollladen_zu
+    alias: "04 Wohnzimmer — Rollladen ZU"  # DEPLOY: room name
+    description: "Rollladen bei Sonnenuntergang schliessen"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sun.sun
+        attribute: elevation
+        below: -2  # DEPLOY: elevation threshold for evening close
+    conditions:
+      # Time guard: not before 17:00 and not after 23:00
+      # Zeitguard: Nicht vor 17:00 und nicht nach 23:00
+      - condition: time
+        after: "17:00:00"   # DEPLOY: earliest close time
+        before: "23:00:00"  # DEPLOY: latest close time
+      # Sunrise guard: only in the evening, not in the morning
+      # Sunrise-Guard: nur abends, nicht morgens
+      - condition: sun
+        after: sunrise
+        after_offset: "01:00:00"
+    actions:
+      - action: cover.set_cover_position
+        target:
+          entity_id: cover.wohnzimmer_rollladen  # DEPLOY: cover entity
+        data:
+          position: 0  # INFO: 0% = komplett geschlossen

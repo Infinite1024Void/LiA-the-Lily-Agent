@@ -1,0 +1,26 @@
+# Helper — Derivative-Sensor (Änderungsrate pro Zeiteinheit)
+# lily-agent
+# Quelle: Blacky's Bathroom Humidity Fan Blueprint (835+ Replies)
+#
+# PFLICHT-PREREQUISITE für ventilation_l0_humidity_fan.yaml
+# Misst wie schnell sich ein Sensorwert ändert (z.B. %/min).
+# Dusche: +0.5-1.0%/min. Normal-Schwankung: <0.3%/min.
+#
+# Platzhalter:
+#   <source_sensor>    — sensor.bad_humidity
+#   <name>             — "Bad Feuchte Derivative"
+#   <time_window>      — Glättungsfenster (typisch: "00:05:00")
+#
+# Hinweise:
+#   - Sensor-Update-Intervall muss < time_window sein
+#   - BME280: ~60s Updates → time_window 5min passt
+#   - SHT4x: ~10s Updates → time_window 3min reicht
+#   - Negative Werte = Feuchte sinkt (zum Abschalten nutzen)
+
+sensor:
+  - platform: derivative
+    source: <source_sensor>
+    name: "<name>"
+    round: 2
+    unit_time: min
+    time_window: <time_window>

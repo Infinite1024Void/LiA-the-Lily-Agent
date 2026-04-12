@@ -1,0 +1,79 @@
+# l0_motion_light_daynight.yaml
+# L0 — Bewegungslicht Tag/Nacht Split AN/AUS
+# Nachts gedimmtes Licht, tagsueber volle Helligkeit
+# Nutzt choose: mit 2 Branches (L0-Maximum)
+#
+# ANPASSEN:
+#   XX    → Raumkuerzel (01, 02, 04 ...)
+#   RAUM  → Raumname (Flur, Bad ...)
+#   <sensor_entity>     → binary_sensor Bewegungsmelder
+#   <light_entity>      → Licht-Entity
+#   grace_sec           → Sensor-Totzeit + 60s (siehe l0_motion_light.yaml)
+#   brightness_day      → Helligkeit Tag (1-255, z.B. 255)
+#   brightness_night    → Helligkeit Nacht (1-255, z.B. 50)
+#   time_night_start    → Nachtmodus Start (z.B. "22:00:00")
+#   time_night_end      → Nachtmodus Ende (z.B. "06:00:00")
+#
+# OPTIONAL — Lux-Guard (siehe l0_motion_light.yaml fuer Varianten)
+#
+# Migration: L0 → L2 (Szenen statt Brightness, Timer statt for:)
+# smarthomelily | GNU GPL v3
+
+# --- AN (Tag/Nacht) ---
+- id: "l0_XX_RAUM_light_on_daynight"
+  alias: "XX RAUM Licht AN (Bewegung Tag/Nacht)"
+  description: "L0 Split AN — Bewegung → Licht an (Tag hell, Nacht gedimmt)"
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: <sensor_entity>
+      to: "on"
+      not_from:
+        - unavailable
+        - unknown
+  conditions:
+    # Lux-Guard (optional):
+    # - condition: numeric_state
+    #   entity_id: <lux_entity>
+    #   below: lux_threshold
+    []
+  actions:
+    - choose:
+        # ── Nachtmodus ──
+        - conditions:
+            - condition: time
+              after: "time_night_start"
+              before: "time_night_end"
+          sequence:
+            - action: light.turn_on
+              target:
+                entity_id: <light_entity>
+              data:
+                brightness: brightness_night
+      # ── Tagmodus (Default) ──
+      default:
+        - action: light.turn_on
+          target:
+            entity_id: <light_entity>
+          data:
+            brightness: brightness_day
+
+# --- AUS ---
+- id: "l0_XX_RAUM_light_off_daynight"
+  alias: "XX RAUM Licht AUS (Bewegung)"
+  description: "L0 Split AUS — keine Bewegung fuer grace_sec → Licht aus"
+  mode: restart
+  triggers:
+    - trigger: state
+      entity_id: <sensor_entity>
+      to: "off"
+      not_from:
+        - unavailable
+        - unknown
+      for:
+        seconds: grace_sec
+  conditions: []
+  actions:
+    - action: light.turn_off
+      target:
+        entity_id: <light_entity>

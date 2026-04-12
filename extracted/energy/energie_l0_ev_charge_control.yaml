@@ -1,0 +1,229 @@
+# INFO: LIA Muster — EV-Lademanagement (3 Modi)
+# INFO: Domain: energie
+# INFO: Level: L0 (stateless)
+# INFO: Pattern: Solar-Only / Boost / Smart → Ladeziel → Stopp
+# INFO: Prerequisite: sensor.battery_soc (EV), switch/number (Wallbox), sensor.power_grid
+#
+# 3 charging modes via input_select:
+#   solar_only — charge only with PV excess
+#   boost      — charge immediately at full power
+#   smart      — PV excess + cheap grid power
+# Charge target (input_number): stop when reached (e.g. 80%)
+# 3 Lademodi per input_select:
+#   solar_only — Laden nur bei PV-Ueberschuss
+#   boost      — Sofort mit voller Leistung
+#   smart      — PV-Ueberschuss + guenstiger Netzstrom
+# Ladeziel (input_number): Stopp bei Erreichen (z.B. 80%)
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_select:
+  lia_ev_charge_mode:
+    name: "EV Lademodus"
+    options:
+      - "off"
+      - solar_only
+      - boost
+      - smart
+    # Kein initial: — AP-10
+
+input_number:
+  lia_ev_charge_target:
+    name: "EV Ladeziel"
+    min: 20
+    max: 100
+    step: 5
+    # Kein initial: — AP-10
+    unit_of_measurement: "%"
+
+  lia_ev_min_solar_excess:
+    name: "EV Mindest-Solarueberschuss (W)"
+    min: 500
+    max: 10000
+    step: 100
+    # Kein initial: — AP-10
+    unit_of_measurement: "W"
+
+timer:
+  lia_ev_solar_stabilize:
+    name: "EV Solar-Stabilisierung"
+    duration: "00:03:00"  # DEPLOY: wait before starting (cloud stability)
+    restore: true
+
+# ── Template sensor: grid excess ─────────────────────────────────────
+# ── Template-Sensor: Netzueberschuss ────────────────────────────────
+template:
+  - sensor:
+      - name: "EV Grid Excess"
+        unique_id: lia_ev_grid_excess
+        unit_of_measurement: "W"
+        device_class: power
+        state_class: measurement
+        state: >-
+          {% set grid = states('sensor.grid_power') | float(0) %}
+          {# DEPLOY: grid power sensor (negativ = Export) #}
+          {% if grid < 0 %}{{ (grid | abs) | round(0) }}
+          {% else %}0{% endif %}
+
+# ── Automations ──────────────────────────────────────────────────────
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  # ═══════ Charge target reached → stop ═══════
+  # ═══════ Ladeziel erreicht → Stopp ═══════
+  - id: lia_ev_charge_target_reached
+    alias: "EV — Ladeziel erreicht"
+    description: "Laden stoppen wenn Batterie Ladeziel erreicht"
+    mode: single
+    triggers:
+      - trigger: template
+        value_template: >-
+          {{ states('sensor.ev_battery_soc') | float(0)
+             >= states('input_number.lia_ev_charge_target') | float(80) }}
+        # DEPLOY: EV battery SoC sensor
+    conditions:
+      - condition: template
+        value_template: "{{ not is_state('input_select.lia_ev_charge_mode', 'off') }}"
+    actions:
+      - action: switch.turn_off
+        target:
+          entity_id: switch.wallbox_charging  # DEPLOY: wallbox switch entity
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.lia_ev_charge_mode
+        data:
+          option: "off"
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "EV Laden fertig"
+          message: >-
+            Ladeziel {{ states('input_number.lia_ev_charge_target') }}% erreicht
+            (aktuell: {{ states('sensor.ev_battery_soc') }}%).
+
+  # ═══════ Mode: Boost → charge immediately ═══════
+  # ═══════ Modus: Boost → Sofort laden ═══════
+  - id: lia_ev_charge_boost
+    alias: "EV — Boost-Laden"
+    description: "Sofort mit voller Leistung laden"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_select.lia_ev_charge_mode
+        to: "boost"
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      - condition: numeric_state
+        entity_id: sensor.ev_battery_soc  # DEPLOY: EV battery SoC
+        below: input_number.lia_ev_charge_target
+    actions:
+      - action: switch.turn_on
+        target:
+          entity_id: switch.wallbox_charging  # DEPLOY: wallbox switch
+      # OPTIONAL: Maximize charge power
+      # OPTIONAL: Ladeleistung maximieren
+      # - action: number.set_value
+      #   target:
+      #     entity_id: number.wallbox_charge_current  # DEPLOY: wallbox current control
+      #   data:
+      #     value: 16  # DEPLOY: max ampere
+
+  # ═══════ Mode: Solar-only → only with excess ═══════
+  # ═══════ Modus: Solar-Only → Nur bei Ueberschuss ═══════
+  - id: lia_ev_charge_solar_on
+    alias: "EV — Solar-Laden AN"
+    description: "Laden starten wenn genuegend PV-Ueberschuss"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.lia_ev_grid_excess  # INFO: template sensor above
+        above: input_number.lia_ev_min_solar_excess
+        for:
+          minutes: 3  # DEPLOY: stabilization time
+    conditions:
+      - condition: state
+        entity_id: input_select.lia_ev_charge_mode
+        state: "solar_only"
+      - condition: numeric_state
+        entity_id: sensor.ev_battery_soc  # DEPLOY: EV battery SoC
+        below: input_number.lia_ev_charge_target
+    actions:
+      - action: switch.turn_on
+        target:
+          entity_id: switch.wallbox_charging  # DEPLOY: wallbox switch
+
+  - id: lia_ev_charge_solar_off
+    alias: "EV — Solar-Laden AUS"
+    description: "Laden stoppen wenn PV-Ueberschuss unter Minimum faellt"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.lia_ev_grid_excess
+        below: 100  # DEPLOY: minimum to keep charging (lower than start threshold)
+        for:
+          minutes: 5  # DEPLOY: longer delay for off (cloud tolerance)
+    conditions:
+      - condition: state
+        entity_id: input_select.lia_ev_charge_mode
+        state: "solar_only"
+      - condition: state
+        entity_id: switch.wallbox_charging  # DEPLOY
+        state: "on"
+    actions:
+      - action: switch.turn_off
+        target:
+          entity_id: switch.wallbox_charging  # DEPLOY: wallbox switch
+
+  # ═══════ Mode: Smart → PV + cheap grid power ═══════
+  # ═══════ Modus: Smart → PV + guenstiger Strom ═══════
+  - id: lia_ev_charge_smart
+    alias: "EV — Smart-Laden"
+    description: "Laden bei PV-Ueberschuss oder guenstigem Netzstrom"
+    mode: single
+    triggers:
+      # PV excess
+      # PV-Ueberschuss
+      - trigger: numeric_state
+        entity_id: sensor.lia_ev_grid_excess
+        above: input_number.lia_ev_min_solar_excess
+        for:
+          minutes: 3  # DEPLOY: stabilization time before PV check
+        id: solar_available
+      # Cheap electricity (e.g. Tibber/aWATTar low tariff)
+      # Guenstiger Strom (z.B. Tibber/aWATTar Niedrigtarif)
+      - trigger: state
+        entity_id: binary_sensor.electricity_price_low  # DEPLOY: low price indicator
+        to: "on"
+        id: cheap_power
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      - condition: state
+        entity_id: input_select.lia_ev_charge_mode
+        state: "smart"
+      - condition: numeric_state
+        entity_id: sensor.ev_battery_soc  # DEPLOY
+        below: input_number.lia_ev_charge_target
+    actions:
+      - action: switch.turn_on
+        target:
+          entity_id: switch.wallbox_charging  # DEPLOY: wallbox switch
+
+  # ═══════ Mode: Off → stop charging ═══════
+  # ═══════ Modus: Off → Laden stoppen ═══════
+  - id: lia_ev_charge_off
+    alias: "EV — Laden AUS"
+    description: "Laden sofort stoppen wenn Modus auf off"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_select.lia_ev_charge_mode
+        to: "off"
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - action: switch.turn_off
+        target:
+          entity_id: switch.wallbox_charging  # DEPLOY: wallbox switch

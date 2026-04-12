@@ -1,0 +1,216 @@
+# l1_appliance_monitor.yaml
+# L1 — Geraete-Monitor mit State Machine (restart-safe)
+# lily-agent
+#
+# Erkennt Waschmaschine/Trockner/Spuelmaschine via Stromverbrauch.
+# Zustand wird in input_select + timer(restore:true) gespeichert
+# → ueberlebt HA-Restart.
+#
+# Quelle: Appliance State Machine Blueprint (220K Views) +
+#   Appliance Notifications (250K Views)
+#
+# States:
+#   idle       → Standby, kein nennenswerter Verbrauch
+#   running    → Geraet laeuft (Strom > start_threshold fuer start_delay)
+#   finishing  → Strom unter end_threshold, Countdown laeuft
+#   done       → Fertig-Meldung gesendet, wartet auf Idle-Bestaetigung
+#
+# Warum finishing-Phase:
+#   Waschmaschinen pausieren zwischen Waschen und Schleudern.
+#   Ohne finishing → Fehlmeldung "fertig" nach dem Waschen,
+#   obwohl Schleudern noch kommt.
+#
+# ANPASSEN:
+#   XX         → Geraetekuerzel (wama, trockner, spuelm)
+#   DEVICE     → Geraetename (Waschmaschine, Trockner, Spuelmaschine)
+#   <power_sensor>      → sensor.XX_power (Shelly Plug S, Tasmota, etc.)
+#   <start_threshold>   → Watt ab dem "laeuft" (typisch: 10)
+#   <end_threshold>     → Watt ab dem "fertig bald" (typisch: 5)
+#   <start_delay>       → Minuten ueber Schwelle bis "running" (typisch: 1)
+#   <finish_delay>      → Minuten unter Schwelle bis "done" (typisch: 5)
+#   <notify_service>    → notify.mobile_app_XXX oder notify.notify
+#
+# smarthomelily | GNU GPL v3
+
+# ══════════════════════════════════════════════════════════
+# Package: Helpers
+# ══════════════════════════════════════════════════════════
+
+input_select:
+  XX_state:
+    name: "DEVICE Status"
+    options:
+      - idle
+      - running
+      - finishing
+      - done
+    icon: mdi:washing-machine
+
+timer:
+  XX_finish_delay:
+    name: "DEVICE Finish-Countdown"
+    duration: "00:<finish_delay>:00"
+    restore: true
+
+# ══════════════════════════════════════════════════════════
+# Automations
+# ══════════════════════════════════════════════════════════
+
+automation:
+  # --- idle → running: Strom steigt ---
+  - id: "l1_XX_started"
+    alias: "DEVICE gestartet"
+    description: "L1 Appliance — Strom ueber Schwelle → running"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: <power_sensor>
+        above: <start_threshold>
+        for:
+          minutes: <start_delay>
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      - condition: state
+        entity_id: input_select.XX_state
+        state: "idle"
+    actions:
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.XX_state
+        data:
+          option: "running"
+
+  # --- running → finishing: Strom sinkt ---
+  - id: "l1_XX_finishing"
+    alias: "DEVICE finishing"
+    description: "L1 Appliance — Strom unter Schwelle → Countdown starten"
+    mode: restart
+    triggers:
+      - trigger: numeric_state
+        entity_id: <power_sensor>
+        below: <end_threshold>
+        for: "00:01:00"
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      - condition: state
+        entity_id: input_select.XX_state
+        state: "running"
+    actions:
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.XX_state
+        data:
+          option: "finishing"
+      - action: timer.cancel
+        target:
+          entity_id: timer.XX_finish_delay
+      - action: timer.start
+        target:
+          entity_id: timer.XX_finish_delay
+
+  # --- finishing → running: Strom steigt wieder (Mid-Cycle Pause) ---
+  - id: "l1_XX_resume"
+    alias: "DEVICE laeuft wieder"
+    description: "L1 Appliance — Strom waehrend finishing wieder hoch → running"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: <power_sensor>
+        above: <start_threshold>
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      - condition: state
+        entity_id: input_select.XX_state
+        state: "finishing"
+    actions:
+      - action: timer.cancel
+        target:
+          entity_id: timer.XX_finish_delay
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.XX_state
+        data:
+          option: "running"
+
+  # --- finishing → done: Timer abgelaufen ---
+  - id: "l1_XX_done"
+    alias: "DEVICE fertig"
+    description: "L1 Appliance — Finish-Timer abgelaufen → Benachrichtigung"
+    mode: single
+    triggers:
+      - trigger: event
+        event_type: timer.finished
+        event_data:
+          entity_id: timer.XX_finish_delay
+    conditions:
+      - condition: state
+        entity_id: input_select.XX_state
+        state: "finishing"
+    actions:
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.XX_state
+        data:
+          option: "done"
+      - action: <notify_service>
+        data:
+          title: "✅ DEVICE fertig"
+          message: "DEVICE ist fertig!"
+
+  # --- done → idle: Reset ---
+  - id: "l1_XX_reset"
+    alias: "DEVICE idle"
+    description: "L1 Appliance — Zurueck zu idle wenn Strom auf Standby"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: <power_sensor>
+        below: <end_threshold>
+        for: "00:10:00"
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      - condition: state
+        entity_id: input_select.XX_state
+        state: "done"
+    actions:
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.XX_state
+        data:
+          option: "idle"
+
+  # --- HA Restart Recovery ---
+  - id: "l1_XX_recovery"
+    alias: "DEVICE Recovery"
+    description: "L1 Appliance — Nach HA-Restart State pruefen"
+    mode: single
+    triggers:
+      - trigger: homeassistant
+        event: start
+    conditions:
+      - condition: state
+        entity_id: input_select.XX_state
+        state: "finishing"
+    actions:
+      # Timer war restore:true, laeuft weiter.
+      # Falls Timer schon expired war aber Event verpasst → done setzen.
+      - condition: state
+        entity_id: timer.XX_finish_delay
+        state: "idle"
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.XX_state
+        data:
+          option: "done"
+      - action: <notify_service>
+        data:
+          title: "✅ DEVICE fertig (nach Restart)"
+          message: "DEVICE war fertig waehrend HA-Restart."

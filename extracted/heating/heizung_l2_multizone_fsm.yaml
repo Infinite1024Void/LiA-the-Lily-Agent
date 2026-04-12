@@ -1,0 +1,731 @@
+# INFO: LIA Muster — Multi-Raum Heizungs-FSM (Coordinator)
+# INFO: Domain: heizung
+# INFO: Level: L2 (Multi-Zone Coordinator mit zentralem State)
+# INFO: Pattern: Pro-Raum input_select + zentraler Coordinator → Vorlauf-Optimierung
+# INFO: Prerequisite: climate entities pro Raum, schedule pro Raum, person entity
+# INFO: Community-Equivalent: panhans Advanced Heating (364k Views) — als Multi-Zone FSM
+#
+# Concept: Each room has its own FSM state (COMFORT/ECO/OFF/FROST_PROTECT)
+# Idee: Jeder Raum hat eigenen FSM-State (COMFORT/ECO/OFF/FROST_PROTECT)
+# Coordinator calculates: if >= 1 room COMFORT → flow temp high
+# Coordinator berechnet: wenn >= 1 Raum COMFORT → Vorlauf hoch
+# If all ECO → flow temp low. If all OFF/FROST → flow temp minimal.
+# Wenn alle ECO → Vorlauf niedrig. Wenn alle OFF/FROST → Vorlauf minimal.
+#
+# Rooms: Living room (04), Bathroom (05), Bedroom (06)
+# Raeume: Wohnzimmer (04), Bad (05), Schlafzimmer (06)
+# DEPLOY: Raeume anpassen, weitere hinzufuegen/entfernen
+
+# ── Helpers: Per-room state ──────────────────────────────────────────
+# ── Helpers: Pro-Raum State ─────────────────────────────────────────
+input_select:
+  lia_04_wz_zone_heating_state:  # DEPLOY: lia_XX_RAUM_zone_heating_state
+    name: "Wohnzimmer Heizzone Status"
+    options:
+      - "off"
+      - comfort
+      - eco
+      - frost_protect
+
+  lia_05_bad_zone_heating_state:  # DEPLOY: lia_XX_RAUM_zone_heating_state
+    name: "Bad Heizzone Status"
+    options:
+      - "off"
+      - comfort
+      - eco
+      - frost_protect
+
+  lia_06_sz_zone_heating_state:  # DEPLOY: lia_XX_RAUM_zone_heating_state
+    name: "Schlafzimmer Heizzone Status"
+    options:
+      - "off"
+      - comfort
+      - eco
+      - frost_protect
+
+  # Central coordinator state
+  # Zentraler Coordinator-State
+  lia_heizung_coordinator_state:
+    name: "Heizung Coordinator Status"
+    options:
+      - "off"
+      - minimal          # all rooms OFF/FROST / alle Raeume OFF/FROST
+      - eco_global       # all rooms ECO / alle Raeume ECO
+      - comfort_partial  # at least 1 room COMFORT / mind. 1 Raum COMFORT
+      - comfort_full     # all active rooms COMFORT / alle aktiven Raeume COMFORT
+
+# ── Helpers: Target temperatures per room ────────────────────────────
+# ── Helpers: Soll-Temperaturen pro Raum ─────────────────────────────
+input_number:
+  lia_04_wz_temp_comfort:  # DEPLOY
+    name: "Wohnzimmer Komfort-Temperatur"
+    min: 15
+    max: 28
+    step: 0.5
+    # No initial: — AP-10
+    # Kein initial: — AP-10
+    unit_of_measurement: "°C"
+
+  lia_04_wz_temp_eco:  # DEPLOY
+    name: "Wohnzimmer Eco-Temperatur"
+    min: 10
+    max: 22
+    step: 0.5
+    unit_of_measurement: "°C"
+
+  lia_05_bad_temp_comfort:  # DEPLOY
+    name: "Bad Komfort-Temperatur"
+    min: 15
+    max: 28
+    step: 0.5
+    unit_of_measurement: "°C"
+
+  lia_05_bad_temp_eco:  # DEPLOY
+    name: "Bad Eco-Temperatur"
+    min: 10
+    max: 22
+    step: 0.5
+    unit_of_measurement: "°C"
+
+  lia_06_sz_temp_comfort:  # DEPLOY
+    name: "Schlafzimmer Komfort-Temperatur"
+    min: 15
+    max: 28
+    step: 0.5
+    unit_of_measurement: "°C"
+
+  lia_06_sz_temp_eco:  # DEPLOY
+    name: "Schlafzimmer Eco-Temperatur"
+    min: 10
+    max: 22
+    step: 0.5
+    unit_of_measurement: "°C"
+
+  # Flow temperature offset (coordinator controls centrally)
+  # Vorlauftemperatur-Offset (Coordinator steuert zentral)
+  lia_heizung_vorlauf_offset:
+    name: "Vorlauf-Offset"
+    min: -5
+    max: 10
+    step: 0.5
+    # No initial: — AP-10. DEPLOY: set via HA UI
+    # Kein initial: — AP-10. DEPLOY: via HA UI setzen
+    unit_of_measurement: "°C"
+
+# ── Automation: Per-room state setter ────────────────────────────────
+# ── Automation: Pro-Raum State-Setter ───────────────────────────────
+timer:
+  lia_multizone_room_startup:
+    duration: "00:00:30"  # DEPLOY: startup delay for room entity init
+    restore: false
+  lia_multizone_coordinator_startup:
+    duration: "00:00:45"  # DEPLOY: coordinator startup delay (rooms need to init first)
+    restore: false
+
+automation:
+  # ── Room: Living room ─────────────────────────────────────────────
+  # ── Raum: Wohnzimmer ──────────────────────────────────────────────
+  - id: lia_04_wz_zone_heating_fsm  # DEPLOY: lia_XX_RAUM_zone_heating_fsm
+    alias: "04 Wohnzimmer — Heizzone FSM"
+    description: "Einzelraum-Heizung State Machine"
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: state
+        entity_id: schedule.heizung_wohnzimmer  # DEPLOY: schedule entity
+        id: schedule_change
+        not_from: [unavailable, unknown]
+      - trigger: state
+        entity_id: person.andy  # DEPLOY: person entity
+        id: presence_change
+        not_from: [unavailable, unknown]
+      - trigger: state
+        entity_id: binary_sensor.wz_fenster  # DEPLOY: window sensor
+        id: window_change
+        not_from: [unavailable, unknown]
+      - trigger: homeassistant
+        event: start
+        id: ha_restart
+    conditions: []
+    actions:
+      - variables:
+          current: "{{ states('input_select.lia_04_wz_zone_heating_state') }}"
+          schedule_on: "{{ is_state('schedule.heizung_wohnzimmer', 'on') }}"
+          person_home: "{{ is_state('person.andy', 'home') }}"
+          window_open: "{{ is_state('binary_sensor.wz_fenster', 'on') }}"
+          temp_comfort: "{{ states('input_number.lia_04_wz_temp_comfort') | float(21) }}"
+          temp_eco: "{{ states('input_number.lia_04_wz_temp_eco') | float(17) }}"
+          # DEPLOY: match entity names
+      - choose:
+          # ── HA restart → delay + availability check ────────
+          # ── HA-Restart → Delay + Availability-Check ────────
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_multizone_room_startup
+              - wait_for_trigger:
+                  - trigger: state
+                    entity_id: timer.lia_multizone_room_startup
+                    from: active
+                    to: idle
+                timeout: "00:01:00"
+                continue_on_timeout: true
+                               # INFO: Warte auf Entity-Init nach Restart
+              - variables:
+                  # Re-read after delay — entities may have been unknown at trigger time
+                  r_schedule: "{{ is_state('schedule.heizung_wohnzimmer', 'on') }}"
+                  r_person: "{{ is_state('person.andy', 'home') }}"
+                  r_window: "{{ is_state('binary_sensor.wz_fenster', 'on') }}"
+                  r_climate_avail: "{{ not is_state('climate.wohnzimmer_heizung', 'unavailable') and not is_state('climate.wohnzimmer_heizung', 'unknown') }}"
+                  r_target: >-
+                    {% if r_window %}frost_protect
+                    {% elif not r_person %}eco
+                    {% elif r_schedule %}comfort
+                    {% else %}eco{% endif %}
+              - condition: template
+                value_template: "{{ r_climate_avail }}"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_zone_heating_state
+                data:
+                  option: "{{ r_target }}"
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.wohnzimmer_heizung  # DEPLOY
+                data:
+                  temperature: >-
+                    {% if r_target == 'frost_protect' %}5
+                    {% elif r_target == 'comfort' %}{{ temp_comfort }}
+                    {% else %}{{ temp_eco }}{% endif %}
+
+          # Window open → FROST_PROTECT
+          # Fenster offen → FROST_PROTECT
+          - conditions:
+              - condition: template
+                value_template: "{{ window_open }}"
+            sequence:
+              - condition: template
+                value_template: "{{ current != 'frost_protect' }}"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_zone_heating_state
+                data:
+                  option: frost_protect
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.wohnzimmer_heizung  # DEPLOY
+                data:
+                  temperature: 5
+          # Nobody home → ECO
+          # Niemand da → ECO
+          - conditions:
+              - condition: template
+                value_template: "{{ not person_home and not window_open }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_zone_heating_state
+                data:
+                  option: eco
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.wohnzimmer_heizung
+                data:
+                  temperature: "{{ temp_eco }}"
+          # Schedule ON + at home → COMFORT
+          # Schedule AN + zu Hause → COMFORT
+          - conditions:
+              - condition: template
+                value_template: "{{ schedule_on and person_home and not window_open }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_zone_heating_state
+                data:
+                  option: comfort
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.wohnzimmer_heizung
+                data:
+                  temperature: "{{ temp_comfort }}"
+          # Schedule OFF + at home → ECO
+          # Schedule AUS + zu Hause → ECO
+          - conditions:
+              - condition: template
+                value_template: "{{ not schedule_on and person_home and not window_open }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_04_wz_zone_heating_state
+                data:
+                  option: eco
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.wohnzimmer_heizung
+                data:
+                  temperature: "{{ temp_eco }}"
+          # OFF → explicit transition (no dead state)
+          # OFF → explicit transition
+          # OFF → expliziter Uebergang (kein toter State)
+          - conditions:
+              - condition: template
+                value_template: "{{ current == 'off' }}"
+            sequence:
+              # INFO: "off" is set by HA UI or another service.
+              # INFO: "off" wird von HA UI oder anderem Service gesetzt.
+              # Re-evaluate and transition to correct state.
+              # Re-evaluate und in korrekten State wechseln.
+              - action: climate.set_hvac_mode
+                target:
+                  entity_id: climate.wohnzimmer_heizung
+                data:
+                  hvac_mode: "off"
+
+  # ── Room: Bathroom ────────────────────────────────────────────────
+  # ── Raum: Bad ─────────────────────────────────────────────────────
+  - id: lia_05_bad_zone_heating_fsm  # DEPLOY
+    alias: "05 Bad — Heizzone FSM"
+    description: "Einzelraum-Heizung State Machine"
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: state
+        entity_id: schedule.heizung_bad  # DEPLOY
+        id: schedule_change
+        not_from: [unavailable, unknown]
+      - trigger: state
+        entity_id: person.andy  # DEPLOY
+        id: presence_change
+        not_from: [unavailable, unknown]
+      - trigger: state
+        entity_id: binary_sensor.bad_fenster  # DEPLOY
+        id: window_change
+        not_from: [unavailable, unknown]
+      - trigger: homeassistant
+        event: start
+        id: ha_restart
+    conditions: []
+    actions:
+      - variables:
+          current: "{{ states('input_select.lia_05_bad_zone_heating_state') }}"
+          schedule_on: "{{ is_state('schedule.heizung_bad', 'on') }}"
+          person_home: "{{ is_state('person.andy', 'home') }}"
+          window_open: "{{ is_state('binary_sensor.bad_fenster', 'on') }}"
+          temp_comfort: "{{ states('input_number.lia_05_bad_temp_comfort') | float(22) }}"
+          temp_eco: "{{ states('input_number.lia_05_bad_temp_eco') | float(18) }}"
+      - choose:
+          # ── HA restart → delay + availability check ────────
+          # ── HA-Restart → Delay + Availability-Check ────────
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_multizone_room_startup
+              - wait_for_trigger:
+                  - trigger: state
+                    entity_id: timer.lia_multizone_room_startup
+                    from: active
+                    to: idle
+                timeout: "00:01:00"
+                continue_on_timeout: true
+              - variables:
+                  r_schedule: "{{ is_state('schedule.heizung_bad', 'on') }}"
+                  r_person: "{{ is_state('person.andy', 'home') }}"
+                  r_window: "{{ is_state('binary_sensor.bad_fenster', 'on') }}"
+                  r_climate_avail: "{{ not is_state('climate.bad_heizung', 'unavailable') and not is_state('climate.bad_heizung', 'unknown') }}"
+                  r_target: >-
+                    {% if r_window %}frost_protect
+                    {% elif not r_person %}eco
+                    {% elif r_schedule %}comfort
+                    {% else %}eco{% endif %}
+              - condition: template
+                value_template: "{{ r_climate_avail }}"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_zone_heating_state
+                data:
+                  option: "{{ r_target }}"
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung  # DEPLOY
+                data:
+                  temperature: >-
+                    {% if r_target == 'frost_protect' %}5
+                    {% elif r_target == 'comfort' %}{{ temp_comfort }}
+                    {% else %}{{ temp_eco }}{% endif %}
+
+          - conditions:
+              - condition: template
+                value_template: "{{ window_open }}"
+            sequence:
+              - condition: template
+                value_template: "{{ current != 'frost_protect' }}"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_zone_heating_state
+                data:
+                  option: frost_protect
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung  # DEPLOY
+                data:
+                  temperature: 5
+          - conditions:
+              - condition: template
+                value_template: "{{ not person_home and not window_open }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_zone_heating_state
+                data:
+                  option: eco
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung
+                data:
+                  temperature: "{{ temp_eco }}"
+          - conditions:
+              - condition: template
+                value_template: "{{ schedule_on and person_home and not window_open }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_zone_heating_state
+                data:
+                  option: comfort
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung
+                data:
+                  temperature: "{{ temp_comfort }}"
+          - conditions:
+              - condition: template
+                value_template: "{{ not schedule_on and person_home and not window_open }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_zone_heating_state
+                data:
+                  option: eco
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung
+                data:
+                  temperature: "{{ temp_eco }}"
+          # OFF → explicit transition
+          # OFF → expliziter Uebergang
+          - conditions:
+              - condition: template
+                value_template: "{{ current == 'off' }}"
+            sequence:
+              - action: climate.set_hvac_mode
+                target:
+                  entity_id: climate.bad_heizung
+                data:
+                  hvac_mode: "off"
+
+  # ── Room: Bedroom ─────────────────────────────────────────────────
+  # ── Raum: Schlafzimmer ────────────────────────────────────────────
+  - id: lia_06_sz_zone_heating_fsm  # DEPLOY
+    alias: "06 Schlafzimmer — Heizzone FSM"
+    description: "Einzelraum-Heizung State Machine"
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: state
+        entity_id: schedule.heizung_schlafzimmer  # DEPLOY
+        id: schedule_change
+        not_from: [unavailable, unknown]
+      - trigger: state
+        entity_id: person.andy  # DEPLOY
+        id: presence_change
+        not_from: [unavailable, unknown]
+      - trigger: state
+        entity_id: binary_sensor.sz_fenster  # DEPLOY
+        id: window_change
+        not_from: [unavailable, unknown]
+      - trigger: homeassistant
+        event: start
+        id: ha_restart
+    conditions: []
+    actions:
+      - variables:
+          current: "{{ states('input_select.lia_06_sz_zone_heating_state') }}"
+          schedule_on: "{{ is_state('schedule.heizung_schlafzimmer', 'on') }}"
+          person_home: "{{ is_state('person.andy', 'home') }}"
+          window_open: "{{ is_state('binary_sensor.sz_fenster', 'on') }}"
+          temp_comfort: "{{ states('input_number.lia_06_sz_temp_comfort') | float(19) }}"
+          temp_eco: "{{ states('input_number.lia_06_sz_temp_eco') | float(16) }}"
+      - choose:
+          # ── HA restart → delay + availability check ────────
+          # ── HA-Restart → Delay + Availability-Check ────────
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_multizone_room_startup
+              - wait_for_trigger:
+                  - trigger: state
+                    entity_id: timer.lia_multizone_room_startup
+                    from: active
+                    to: idle
+                timeout: "00:01:00"
+                continue_on_timeout: true
+              - variables:
+                  r_schedule: "{{ is_state('schedule.heizung_schlafzimmer', 'on') }}"
+                  r_person: "{{ is_state('person.andy', 'home') }}"
+                  r_window: "{{ is_state('binary_sensor.sz_fenster', 'on') }}"
+                  r_climate_avail: "{{ not is_state('climate.schlafzimmer_heizung', 'unavailable') and not is_state('climate.schlafzimmer_heizung', 'unknown') }}"
+                  r_target: >-
+                    {% if r_window %}frost_protect
+                    {% elif not r_person %}eco
+                    {% elif r_schedule %}comfort
+                    {% else %}eco{% endif %}
+              - condition: template
+                value_template: "{{ r_climate_avail }}"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_06_sz_zone_heating_state
+                data:
+                  option: "{{ r_target }}"
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.schlafzimmer_heizung  # DEPLOY
+                data:
+                  temperature: >-
+                    {% if r_target == 'frost_protect' %}5
+                    {% elif r_target == 'comfort' %}{{ temp_comfort }}
+                    {% else %}{{ temp_eco }}{% endif %}
+
+          - conditions:
+              - condition: template
+                value_template: "{{ window_open }}"
+            sequence:
+              - condition: template
+                value_template: "{{ current != 'frost_protect' }}"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_06_sz_zone_heating_state
+                data:
+                  option: frost_protect
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.schlafzimmer_heizung  # DEPLOY
+                data:
+                  temperature: 5
+          - conditions:
+              - condition: template
+                value_template: "{{ not person_home and not window_open }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_06_sz_zone_heating_state
+                data:
+                  option: eco
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.schlafzimmer_heizung
+                data:
+                  temperature: "{{ temp_eco }}"
+          - conditions:
+              - condition: template
+                value_template: "{{ schedule_on and person_home and not window_open }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_06_sz_zone_heating_state
+                data:
+                  option: comfort
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.schlafzimmer_heizung
+                data:
+                  temperature: "{{ temp_comfort }}"
+          - conditions:
+              - condition: template
+                value_template: "{{ not schedule_on and person_home and not window_open }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_06_sz_zone_heating_state
+                data:
+                  option: eco
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.schlafzimmer_heizung
+                data:
+                  temperature: "{{ temp_eco }}"
+          # OFF → explicit transition
+          # OFF → expliziter Uebergang
+          - conditions:
+              - condition: template
+                value_template: "{{ current == 'off' }}"
+            sequence:
+              - action: climate.set_hvac_mode
+                target:
+                  entity_id: climate.schlafzimmer_heizung
+                data:
+                  hvac_mode: "off"
+
+  # ── COORDINATOR: Zone aggregation → flow temperature optimization ──
+  # ── COORDINATOR: Zonen-Aggregation → Vorlauf-Optimierung ──────────
+  - id: lia_heizung_coordinator  # DEPLOY
+    alias: "Heizung — Zone Coordinator"
+    description: "Aggregiert Raum-States und optimiert Vorlauftemperatur"
+    mode: queued
+    max: 5
+    triggers:
+      # Trigger on every room state change
+      # Trigger bei jeder Raum-State-Aenderung
+      - trigger: state
+        entity_id: input_select.lia_04_wz_zone_heating_state  # DEPLOY: alle Raum-States
+        id: zone_change
+        not_from: [unavailable, unknown]
+      - trigger: state
+        entity_id: input_select.lia_05_bad_zone_heating_state
+        id: zone_change
+        not_from: [unavailable, unknown]
+      - trigger: state
+        entity_id: input_select.lia_06_sz_zone_heating_state
+        id: zone_change
+        not_from: [unavailable, unknown]
+      - trigger: homeassistant
+        event: start
+        id: ha_restart
+    conditions: []
+    actions:
+      - choose:
+          # ── HA restart → delay, then re-evaluate after room init ──
+          # ── HA-Restart → Delay, dann re-evaluate nach Raum-Init ──
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_multizone_coordinator_startup
+              - wait_for_trigger:
+                  - trigger: state
+                    entity_id: timer.lia_multizone_coordinator_startup
+                    from: active
+                    to: idle
+                timeout: "00:02:00"
+                continue_on_timeout: true
+              - variables:
+                  zone_states:
+                    - "{{ states('input_select.lia_04_wz_zone_heating_state') }}"
+                    - "{{ states('input_select.lia_05_bad_zone_heating_state') }}"
+                    - "{{ states('input_select.lia_06_sz_zone_heating_state') }}"
+                  # Guard: skip if any zone still unknown/unavailable
+                  zones_ready: >-
+                    {{ zone_states | reject('in', ['unknown', 'unavailable']) | list | count == zone_states | count }}
+              - condition: template
+                value_template: "{{ zones_ready }}"
+              - variables:
+                  comfort_count: "{{ zone_states | select('eq', 'comfort') | list | count }}"
+                  eco_count: "{{ zone_states | select('eq', 'eco') | list | count }}"
+                  active_count: "{{ zone_states | reject('in', ['off', 'frost_protect']) | list | count }}"
+                  total_zones: "{{ zone_states | count }}"
+                  coord_target: >-
+                    {% if active_count == 0 %}minimal
+                    {% elif comfort_count == active_count %}comfort_full
+                    {% elif comfort_count > 0 %}comfort_partial
+                    {% else %}eco_global{% endif %}
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_heizung_coordinator_state
+                data:
+                  option: "{{ coord_target }}"
+        default: []
+      - variables:
+          # DEPLOY: alle Raum-State entities als Liste
+          zone_states:
+            - "{{ states('input_select.lia_04_wz_zone_heating_state') }}"
+            - "{{ states('input_select.lia_05_bad_zone_heating_state') }}"
+            - "{{ states('input_select.lia_06_sz_zone_heating_state') }}"
+          comfort_count: >-
+            {{ zone_states | select('eq', 'comfort') | list | count }}
+          eco_count: >-
+            {{ zone_states | select('eq', 'eco') | list | count }}
+          active_count: >-
+            {{ zone_states | reject('in', ['off', 'frost_protect']) | list | count }}
+          total_zones: "{{ zone_states | count }}"
+      - condition: template
+        value_template: "{{ trigger.id != 'ha_restart' }}"
+      - choose:
+          # All OFF/FROST → minimal
+          # Alle OFF/FROST → minimal
+          - conditions:
+              - condition: template
+                value_template: "{{ active_count == 0 }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_heizung_coordinator_state
+                data:
+                  option: minimal
+              - action: input_number.set_value
+                target:
+                  entity_id: input_number.lia_heizung_vorlauf_offset
+                data:
+                  value: -5  # DEPLOY: minimaler Vorlauf-Offset
+
+          # All active rooms COMFORT → comfort_full
+          # Alle aktiven Raeume COMFORT → comfort_full
+          - conditions:
+              - condition: template
+                value_template: "{{ comfort_count == active_count and active_count > 0 }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_heizung_coordinator_state
+                data:
+                  option: comfort_full
+              - action: input_number.set_value
+                target:
+                  entity_id: input_number.lia_heizung_vorlauf_offset
+                data:
+                  value: 5  # DEPLOY: maximaler Vorlauf-Offset
+
+          # At least 1 room COMFORT → comfort_partial
+          # Mind. 1 Raum COMFORT → comfort_partial
+          - conditions:
+              - condition: template
+                value_template: "{{ comfort_count > 0 }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_heizung_coordinator_state
+                data:
+                  option: comfort_partial
+              - action: input_number.set_value
+                target:
+                  entity_id: input_number.lia_heizung_vorlauf_offset
+                data:
+                  # Proportional offset: more comfort rooms = higher offset
+                  # Proportionaler Offset: mehr Comfort-Raeume = hoeherer Offset
+                  value: "{{ (comfort_count / total_zones * 5) | round(1) }}"
+
+          # Only ECO → eco_global
+          # Nur ECO → eco_global
+          - conditions:
+              - condition: template
+                value_template: "{{ eco_count > 0 and comfort_count == 0 }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_heizung_coordinator_state
+                data:
+                  option: eco_global
+              - action: input_number.set_value
+                target:
+                  entity_id: input_number.lia_heizung_vorlauf_offset
+                data:
+                  value: 0

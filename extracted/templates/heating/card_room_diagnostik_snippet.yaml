@@ -1,0 +1,70 @@
+# INFO: LIA Snippet — Diagnostik in Raum-Karte (OPTIONAL)
+# INFO: Domain: heizung / control / diagnostik
+# INFO: Level: UI-Snippet (wird in bestehende Raum-Karte eingefuegt)
+# INFO: Prerequisite: helper_thermal_inertia, helper_hysteresis_etrv deployed
+#
+# Optionales Diagnostik-Snippet fuer die Raum-Dashboard-Karte.
+# Wird NUR deployed wenn der User bei Installation "Ja" waehlt.
+# Setup-Flow fragt: "Moechtest du Diagnostik-Daten in deinen Raum-Karten sehen?"
+#
+# Zeigt kompakt: Vorlaufzeit, Hysterese, aktuelle Heizrate, Soll/Ist-Delta
+# Wird als zusaetzlicher Abschnitt UNTER die bestehende Raum-Karte eingefuegt.
+#
+# DEPLOY: Raumnamen und Entity-IDs anpassen
+
+# ── Conditional: nur sichtbar wenn Heizung aktiv oder kuerzlich aktiv war ──
+type: conditional
+conditions:
+  - condition: numeric_state
+    entity: sensor.wohnzimmer_vorlaufzeit  # DEPLOY: from thermal_inertia
+    above: -1  # always true when sensor exists → shows section
+card:
+  type: grid
+  columns: 1
+  square: false
+  cards:
+    - type: markdown
+      content: "---\n📊 **Diagnostik**"
+
+    - type: grid
+      columns: 4
+      square: false
+      cards:
+        # Vorlaufzeit — wie lange bis Zieltemperatur?
+        - type: tile
+          entity: sensor.wohnzimmer_vorlaufzeit  # DEPLOY
+          name: "Vorlauf"
+          icon: mdi:clock-start
+          color: >-
+            {% set m = states('sensor.wohnzimmer_vorlaufzeit') | float(0) %}
+            {% if m <= 15 %}green
+            {% elif m <= 45 %}orange
+            {% else %}red{% endif %}
+
+        # Aktuelle Heizrate
+        - type: tile
+          entity: sensor.wohnzimmer_aufheizrate  # DEPLOY
+          name: "Heizrate"
+          icon: mdi:thermometer-chevron-up
+
+        # Hysterese-Bandbreite
+        - type: tile
+          entity: sensor.wohnzimmer_hysterese_breite  # DEPLOY
+          name: "Hysterese"
+          icon: mdi:arrow-expand-horizontal
+          color: >-
+            {% set h = states('sensor.wohnzimmer_hysterese_breite') | float(0) %}
+            {% if h <= 0.5 %}green
+            {% elif h <= 1.0 %}orange
+            {% else %}red{% endif %}
+
+        # Soll/Ist Delta
+        - type: tile
+          entity: sensor.wohnzimmer_soll_ist_delta  # DEPLOY
+          name: "Δ Soll/Ist"
+          icon: mdi:thermometer-alert
+          color: >-
+            {% set d = states('sensor.wohnzimmer_soll_ist_delta') | float(0) | abs %}
+            {% if d <= 0.5 %}green
+            {% elif d <= 1.5 %}orange
+            {% else %}red{% endif %}

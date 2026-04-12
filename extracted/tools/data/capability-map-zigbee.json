@@ -1,0 +1,167 @@
+{
+  "platform": "zigbee",
+  "version": "auto",
+  "note": "Kompatibel mit Zigbee2MQTT und ZHA",
+  "devices": {
+    "aqara_fp2": {
+      "model": "Aqara FP2 (RTCZCGQ12LM)",
+      "manufacturer": "Aqara",
+      "category": "presence_sensor",
+      "features": ["presence", "motion", "illuminance", "zones", "multi_target"],
+      "battery": false,
+      "deadtime_s": 0,
+      "anti_patterns": ["mmWave: keine Totzeit, aber Zone-Config nötig"]
+    },
+    "aqara_fp1": {
+      "model": "Aqara FP1 (RTCZCGQ11LM)",
+      "manufacturer": "Aqara",
+      "category": "presence_sensor",
+      "features": ["presence", "motion"],
+      "battery": false,
+      "deadtime_s": 0,
+      "anti_patterns": []
+    },
+    "aqara_water_leak": {
+      "model": "Aqara Water Leak (SJCGQ11LM)",
+      "manufacturer": "Aqara",
+      "category": "water_leak",
+      "features": ["water_leak", "battery"],
+      "battery": true,
+      "anti_patterns": []
+    },
+    "aqara_door_window": {
+      "model": "Aqara Door/Window (MCCGQ11LM)",
+      "manufacturer": "Aqara",
+      "category": "window_contact",
+      "features": ["contact", "battery"],
+      "battery": true,
+      "anti_patterns": []
+    },
+    "aqara_temp_humidity": {
+      "model": "Aqara Temperature Humidity (WSDCGQ11LM)",
+      "manufacturer": "Aqara",
+      "category": "temperature_humidity_sensor",
+      "features": ["temperature", "humidity", "pressure", "battery"],
+      "battery": true,
+      "anti_patterns": []
+    },
+    "aqara_motion_p1": {
+      "model": "Aqara Motion P1 (RTCGQ14LM)",
+      "manufacturer": "Aqara",
+      "category": "motion_sensor",
+      "features": ["motion", "illuminance", "battery"],
+      "battery": true,
+      "deadtime_s": 30,
+      "anti_patterns": []
+    },
+    "sonoff_snzb01": {
+      "model": "SONOFF SNZB-01 Button",
+      "manufacturer": "SONOFF",
+      "category": "input_device",
+      "features": ["button", "single", "double", "long", "battery"],
+      "battery": true,
+      "anti_patterns": []
+    },
+    "sonoff_snzb02": {
+      "model": "SONOFF SNZB-02 Temp/Humidity",
+      "manufacturer": "SONOFF",
+      "category": "temperature_humidity_sensor",
+      "features": ["temperature", "humidity", "battery"],
+      "battery": true,
+      "anti_patterns": []
+    },
+    "sonoff_snzb03": {
+      "model": "SONOFF SNZB-03 Motion",
+      "manufacturer": "SONOFF",
+      "category": "motion_sensor",
+      "features": ["motion", "battery"],
+      "battery": true,
+      "deadtime_s": 60,
+      "anti_patterns": []
+    },
+    "sonoff_snzb04": {
+      "model": "SONOFF SNZB-04 Contact",
+      "manufacturer": "SONOFF",
+      "category": "window_contact",
+      "features": ["contact", "battery"],
+      "battery": true,
+      "anti_patterns": []
+    },
+    "sonoff_trvzb": {
+      "model": "SONOFF TRVZB TRV",
+      "manufacturer": "SONOFF",
+      "category": "radiator_thermostat",
+      "features": ["climate", "temperature", "valve_position", "battery", "child_lock"],
+      "battery": true,
+      "anti_patterns": ["Externe Kalibrierung nötig für genaue Temperatur"]
+    },
+    "ikea_tradfri_motion": {
+      "model": "IKEA TRADFRI Motion (E1525)",
+      "manufacturer": "IKEA",
+      "category": "motion_sensor",
+      "features": ["motion", "battery"],
+      "battery": true,
+      "deadtime_s": 180,
+      "anti_patterns": ["180s Totzeit — für FSM Grace-Timer beachten"]
+    },
+    "ikea_tradfri_remote": {
+      "model": "IKEA TRADFRI Remote (E1524)",
+      "manufacturer": "IKEA",
+      "category": "input_device",
+      "features": ["button", "brightness_up", "brightness_down", "left", "right", "battery"],
+      "battery": true,
+      "anti_patterns": []
+    },
+    "ikea_vindstyrka": {
+      "model": "IKEA VINDSTYRKA Air Quality",
+      "manufacturer": "IKEA",
+      "category": "air_quality_sensor",
+      "features": ["temperature", "humidity", "pm25", "voc"],
+      "battery": false,
+      "anti_patterns": ["AP-E04: wird bei Zigbee-Ausfall unavailable"]
+    },
+    "heiman_hs3sa": {
+      "model": "Heiman HS3SA Smoke Detector",
+      "manufacturer": "Heiman",
+      "category": "smoke_detector",
+      "features": ["smoke", "battery", "tamper"],
+      "battery": true,
+      "anti_patterns": []
+    },
+    "tuya_ts0601_trv": {
+      "model": "Tuya TS0601 TRV (diverse Hersteller)",
+      "manufacturer": "Tuya",
+      "category": "radiator_thermostat",
+      "features": ["climate", "temperature", "battery", "child_lock"],
+      "battery": true,
+      "anti_patterns": ["Tuya-TRV: Kalibrierung und Presets variieren je nach Firmware"]
+    }
+  },
+  "room_patterns": {
+    "presence_lighting_mmwave": {
+      "requires": ["presence_sensor"],
+      "requires_any": ["light", "dimmer"],
+      "suggestion": "Präsenz-basierte Beleuchtung mit mmWave (keine Totzeit)",
+      "levels": ["L0", "L2", "L3"],
+      "template": "l0/l0_motion_light.yaml"
+    },
+    "water_leak_zigbee": {
+      "requires_any": ["water_leak"],
+      "suggestion": "Wasserleck-Alarm mit Critical Notification",
+      "levels": ["L0"],
+      "template": "l0/l0_water_leak_alarm.yaml"
+    },
+    "smoke_alarm": {
+      "requires_any": ["smoke_detector"],
+      "suggestion": "Rauchmelder-Kette mit Fluchtweg-Beleuchtung",
+      "levels": ["L0"],
+      "template": "CLAUDE_SECURITY.md UC-S02"
+    },
+    "room_occupancy_witb": {
+      "requires": ["window_contact", "motion_sensor"],
+      "suggestion": "Raum-Occupancy ohne mmWave (Hornet-in-the-Box)",
+      "levels": ["L0"],
+      "template": "l0/l0_room_occupancy_witb.yaml"
+    }
+  }
+}

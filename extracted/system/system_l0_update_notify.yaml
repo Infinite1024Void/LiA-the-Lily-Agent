@@ -1,0 +1,50 @@
+# INFO: LIA Muster — Update-Benachrichtigung (Core/OS/Addons/HACS)
+# INFO: Domain: system
+# INFO: Level: L0
+# INFO: Community-Equivalent: Update Notifications (62k Views)
+# INFO: Pattern: update.* entity state=on → Notification mit Version + Changelog
+# INFO: Prerequisite: update domain entities (automatic in HA)
+
+automation:
+  - id: lia_update_notification
+    alias: "System — Update verfuegbar"
+    description: "Benachrichtigt bei HA Core, OS, Add-on oder HACS Updates"
+    mode: queued
+    max: 10
+    triggers:
+      - trigger: state
+        entity_id:
+          - update.home_assistant_core_update
+          - update.home_assistant_operating_system_update
+          - update.home_assistant_supervisor_update
+          # DEPLOY: Claude fuegt Add-on update entities hinzu aus lia inventory
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - variables:
+          name: "{{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }}"
+          current: "{{ trigger.to_state.attributes.installed_version | default('?') }}"
+          latest: "{{ trigger.to_state.attributes.latest_version | default('?') }}"
+          # Release summary (may contain HTML)
+          # Release Summary (kann HTML enthalten)
+          summary: "{{ trigger.to_state.attributes.release_summary | default('') | truncate(200) }}"
+      - action: persistent_notification.create
+        data:
+          title: "🆕 Update: {{ name }}"
+          message: >-
+            {{ current }} → {{ latest }}
+            {% if summary %}
+
+            {{ summary }}
+            {% endif %}
+
+            Installieren: Einstellungen → System → Updates
+          notification_id: "lia_update_{{ trigger.entity_id | replace('.', '_') }}"
+      # OPTIONAL: Mobile Push
+      # - action: notify.mobile_app  # DEPLOY
+      #   data:
+      #     title: "Update: {{ name }}"
+      #     message: "{{ current }} → {{ latest }}"

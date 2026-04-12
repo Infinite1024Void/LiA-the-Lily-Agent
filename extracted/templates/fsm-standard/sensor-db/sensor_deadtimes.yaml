@@ -1,0 +1,174 @@
+# Sensor-Totzeit-Datenbank v1.0
+# Fuer active_grace Berechnung: grace = max(dead_time, clearing_time) + 60s
+#
+# Quellen: Datenblaetter, Community-Tests, LIA sensor_kb.json
+
+sensors:
+  # ── HmIP (868 MHz, Push-basiert) ─────────────────────────────────
+  - model: HmIP-SMI55
+    vendor: eQ-3
+    protocol: 868mhz_hmip
+    type: PIR
+    dead_time_s: 240    # 4 Minuten Sendepause nach Erkennung
+    clearing_time_s: 240
+    burst_wakeup_ms: 0   # Kein Burst-Wakeup (Battery-Mode)
+    battery: true
+    continuous_presence: false
+    lux_sensor: true
+    recommended_grace_s: 300  # dead_time + 60s
+    source: "eQ-3 Datenblatt"
+
+  - model: HmIP-SPI
+    vendor: eQ-3
+    protocol: 868mhz_hmip
+    type: PIR
+    dead_time_s: 240
+    clearing_time_s: 240
+    burst_wakeup_ms: 0
+    battery: true
+    continuous_presence: false
+    lux_sensor: true
+    recommended_grace_s: 300
+    source: "eQ-3 Datenblatt"
+
+  - model: HmIPW-SPI
+    vendor: eQ-3
+    protocol: 868mhz_hmipw  # Wired
+    type: PIR
+    dead_time_s: 240
+    clearing_time_s: 240
+    burst_wakeup_ms: 0
+    battery: false  # Wired = kein Batterie
+    continuous_presence: false
+    lux_sensor: true
+    recommended_grace_s: 300
+    source: "eQ-3 Datenblatt"
+
+  # ── Zigbee (Aqara, IKEA, Sonoff) ────────────────────────────────
+  - model: Aqara FP2
+    vendor: Aqara
+    protocol: zigbee
+    type: mmWave
+    dead_time_s: 0       # Continuous presence — keine Totzeit
+    clearing_time_s: 5   # 5s nach letzter Erkennung → off
+    burst_wakeup_ms: 0
+    battery: false        # USB-powered
+    continuous_presence: true
+    lux_sensor: true
+    zones: 30
+    max_targets: 5
+    range_m: 5
+    fov_deg: 120
+    recommended_grace_s: 10  # Minimal, da continuous
+    source: "Aqara Datenblatt + Community"
+
+  - model: Aqara P1 (RTCGQ14LM)
+    vendor: Aqara
+    protocol: zigbee
+    type: PIR
+    dead_time_s: 60
+    clearing_time_s: 60
+    burst_wakeup_ms: 0
+    battery: true
+    continuous_presence: false
+    lux_sensor: true
+    recommended_grace_s: 120
+    source: "Community-Test"
+
+  - model: IKEA Vallhorn (E2134)
+    vendor: IKEA
+    protocol: zigbee
+    type: PIR
+    dead_time_s: 180     # 3 Minuten
+    clearing_time_s: 180
+    burst_wakeup_ms: 0
+    battery: true
+    continuous_presence: false
+    lux_sensor: true
+    recommended_grace_s: 240
+    source: "Community-Test"
+
+  - model: Philips Hue SML003
+    vendor: Signify
+    protocol: zigbee
+    type: PIR
+    dead_time_s: 10      # Konfigurierbar 0-60s
+    clearing_time_s: 10
+    burst_wakeup_ms: 0
+    battery: true
+    continuous_presence: false
+    lux_sensor: true
+    recommended_grace_s: 70
+    source: "Signify Datenblatt"
+
+  - model: Sonoff SNZB-03
+    vendor: Sonoff
+    protocol: zigbee
+    type: PIR
+    dead_time_s: 60
+    clearing_time_s: 60
+    burst_wakeup_ms: 0
+    battery: true
+    continuous_presence: false
+    lux_sensor: false
+    recommended_grace_s: 120
+    source: "Community-Test"
+
+  # ── ESPHome/WiFi (mmWave Radar) ─────────────────────────────────
+  - model: Apollo MSR-2
+    vendor: Apollo Automation
+    protocol: wifi_esphome
+    type: mmWave
+    dead_time_s: 0
+    clearing_time_s: 5
+    burst_wakeup_ms: 0
+    battery: false
+    continuous_presence: true
+    lux_sensor: true
+    range_m: 8
+    recommended_grace_s: 10
+    source: "Apollo Datenblatt"
+
+  - model: HLK-LD2410
+    vendor: Hi-Link
+    protocol: uart_esphome
+    type: mmWave
+    dead_time_s: 0
+    clearing_time_s: 5   # Gate-abhaengig, konfigurierbar
+    burst_wakeup_ms: 0
+    battery: false
+    continuous_presence: true
+    lux_sensor: false
+    range_m: 6
+    max_targets: 1
+    recommended_grace_s: 10
+    source: "Hi-Link Datenblatt + Community"
+
+  - model: HLK-LD2450
+    vendor: Hi-Link
+    protocol: uart_esphome
+    type: mmWave
+    dead_time_s: 0
+    clearing_time_s: 5
+    burst_wakeup_ms: 0
+    battery: false
+    continuous_presence: true
+    lux_sensor: false
+    range_m: 6
+    max_targets: 3        # Multi-Target mit x/y/speed
+    recommended_grace_s: 10
+    source: "Hi-Link Datenblatt"
+
+  # ── WiFi (Shelly) ───────────────────────────────────────────────
+  - model: Shelly Motion
+    vendor: Shelly
+    protocol: wifi
+    type: PIR
+    dead_time_s: 30      # Konfigurierbar
+    clearing_time_s: 30
+    burst_wakeup_ms: 0
+    battery: true
+    continuous_presence: false
+    lux_sensor: true
+    recommended_grace_s: 90
+    source: "Shelly Datenblatt"

@@ -1,0 +1,783 @@
+- id: "fsm_XX_RAUM_motion"
+  alias: "XX Raum Motion FSM"
+  description: "L3 PIR Presence Light FSM — lily-agent"
+  mode: queued    # AP-12: queued PFLICHT
+  max: 10         # AP-12: max: explizit
+
+  triggers:
+    # --- Presence ---
+    - trigger: state
+      entity_id: SENSOR_ENTITY
+      to: "on"
+      not_from: [unavailable, unknown]    # AP-03: PFLICHT
+      id: presence_on
+
+    - trigger: state
+      entity_id: SENSOR_ENTITY
+      to: "off"
+      not_from: [unavailable, unknown]    # AP-03: PFLICHT
+      id: presence_off
+
+    # --- Light (manual detection) ---
+    - trigger: state
+      entity_id: LIGHT_ENTITY
+      to: "on"
+      not_from: [unavailable, unknown]    # AP-03: PFLICHT
+      id: light_on
+
+    - trigger: state
+      entity_id: LIGHT_ENTITY
+      to: "off"
+      not_from: [unavailable, unknown]    # AP-03: PFLICHT
+      id: light_off
+
+    # --- Timers (from: active PFLICHT — AP-TI) ---
+    # WARNUNG: timer.cancel erzeugt active→idle → Trigger würde feuern
+    # from: active verhindert Phantom-Trigger (F7-Guard)
+    - trigger: state
+      entity_id: timer.fsm_XX_RAUM_active_grace
+      to: idle
+      from: active    # AP-TI: PFLICHT, nie weglassen
+      id: grace_expired
+
+    - trigger: state
+      entity_id: timer.fsm_XX_RAUM_cooldown
+      to: idle
+      from: active    # AP-TI: PFLICHT
+      id: cd_expired
+
+    - trigger: state
+      entity_id: timer.fsm_XX_RAUM_manual_off
+      to: idle
+      from: active    # AP-TI: PFLICHT
+      id: manual_off_expired
+
+    - trigger: state
+      entity_id: timer.fsm_XX_RAUM_startup_wait
+      to: idle
+      from: active    # AP-TI: PFLICHT
+      id: startup_wait_finished
+
+    # --- Flag-Watchdog (F7-Guard) ---
+    - trigger: state
+      entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+      to: "on"
+      not_from: [unavailable, unknown]
+      id: flag_set
+
+    - trigger: state
+      entity_id: timer.fsm_XX_RAUM_flag_watchdog
+      to: idle
+      from: active    # AP-TI: PFLICHT
+      id: flag_watchdog_expired
+
+    # --- Taster (Device Trigger — anpassen) ---
+    # T1 kurz: Toggle (Licht aus wenn an, Licht an wenn aus)
+    - trigger: device
+      device_id: TASTER_DEVICE
+      domain: TASTER_DOMAIN  # homematicip_local | hue | zha | mqtt
+      type: button_short_press
+      subtype: 1
+      id: taste_1_kurz
+
+    # T1 lang: Konzentrieren
+    - trigger: device
+      device_id: TASTER_DEVICE
+      domain: TASTER_DOMAIN
+      type: button_long_press
+      subtype: 1
+      id: taste_1_lang
+
+    # T2 kurz: Szene Tag
+    - trigger: device
+      device_id: TASTER_DEVICE
+      domain: TASTER_DOMAIN
+      type: button_short_press
+      subtype: 2
+      id: taste_2_kurz
+
+    # T2 lang: Szene Nacht / Goldene Stunde
+    - trigger: device
+      device_id: TASTER_DEVICE
+      domain: TASTER_DOMAIN
+      type: button_long_press
+      subtype: 2
+      id: taste_2_lang
+
+    # --- D-07 Startup Recovery ---
+    - trigger: event
+      event_type: homeassistant_started
+      id: ha_started
+
+  actions:
+    # === VARIABLES (unknown-safe — AP-UD) ===
+    - variables:
+        fsm: "{{ states('input_select.fsm_XX_RAUM_motion_state') }}"
+        licht: "{{ states('LIGHT_ENTITY') }}"
+        flag: "{{ states('input_boolean.fsm_XX_RAUM_action_in_progress') }}"
+        nachtmodus: "{{ is_state('input_boolean.nachtmodus_aktiv', 'on') }}"
+
+        # Cooldown-Dauer (unknown-safe)
+        cooldown_sec: >-
+          {% if nachtmodus %}
+            {% set v = states('input_number.timeout_XX_RAUM_nacht') %}
+            {{ (v | float(1) * 60) | int if v not in ['unknown','unavailable'] else 60 }}
+          {% else %}
+            {% set v = states('input_number.timeout_XX_RAUM_tag') %}
+            {{ (v | float(5) * 60) | int if v not in ['unknown','unavailable'] else 300 }}
+          {% endif %}
+
+        # Manual-Off-Dauer (unknown-safe)
+        manual_off_sec: >-
+          {% set v = states('input_number.timeout_XX_RAUM_manual_off') %}
+          {{ (v | float(10) * 60) | int if v not in ['unknown','unavailable'] else 600 }}
+
+        # Grace: Sensor-Totzeit + 60s (PIR: messen, hier Beispiel 90s)
+        # HmIPW-SPI: max(MSA=15s, RZ=15s) + 60s = 90s
+        # SML003:    30s + 60s = 90s
+        # RTCGQ11:   60s + 60s = 120s
+        grace_sec: GRACE_SEC_PLACEHOLDER   # Anlagenanalyse: Totzeit Sensor messen
+
+        # Lux (unknown-safe, Fallback true = einschalten)
+        lux: "{{ states('LUX_ENTITY') | float(-1) }}"
+        lux_schwelle: >-
+          {% set v = states('input_number.lux_schwelle_XX_RAUM') %}
+          {{ v | float(25) if v not in ['unknown','unavailable'] else 25 }}
+        lux_dunkel: "{{ lux < lux_schwelle if (lux >= 0 and lux_schwelle > 0) else true }}"
+
+    - choose:
+
+      # ================================================================
+      # TASTER
+      # ================================================================
+
+      # === T1 KURZ: Toggle ===
+      # Toggle orientiert sich am physischen Licht-State (nicht FSM)
+      - conditions:
+          - condition: trigger
+            id: taste_1_kurz
+          - condition: state
+            entity_id: LIGHT_ENTITY
+            state: "on"
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+          - action: timer.start
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+            data:
+              duration: "{{ manual_off_sec }}"
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+            data:
+              option: "MANUAL_OFF"
+          - action: light.turn_off
+            target:
+              entity_id: LIGHT_ENTITY
+
+      - conditions:
+          - condition: trigger
+            id: taste_1_kurz
+          - condition: state
+            entity_id: LIGHT_ENTITY
+            state: "off"
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+          - action: timer.start
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+            data:
+              duration: "{{ manual_off_sec }}"
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+            data:
+              option: "MANUAL_ON"
+          - action: scene.turn_on
+            target:
+              entity_id: SZENE_TAG
+
+      # === T1 LANG: Konzentrieren ===
+      - conditions:
+          - condition: trigger
+            id: taste_1_lang
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+          - action: timer.start
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+            data:
+              duration: "{{ manual_off_sec }}"
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+            data:
+              option: "MANUAL_ON"
+          - action: scene.turn_on
+            target:
+              entity_id: SZENE_KONZ
+
+      # === T2 KURZ: Szene Tag ===
+      - conditions:
+          - condition: trigger
+            id: taste_2_kurz
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+          - action: timer.start
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+            data:
+              duration: "{{ manual_off_sec }}"
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+            data:
+              option: "MANUAL_ON"
+          - action: scene.turn_on
+            target:
+              entity_id: SZENE_TAG
+
+      # === T2 LANG: Szene Nacht ===
+      - conditions:
+          - condition: trigger
+            id: taste_2_lang
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+          - action: timer.start
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+            data:
+              duration: "{{ manual_off_sec }}"
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+            data:
+              option: "MANUAL_ON"
+          - action: scene.turn_on
+            target:
+              entity_id: SZENE_NACHT
+
+      # ================================================================
+      # PRESENCE LOGIC
+      # ================================================================
+
+      # === PRESENCE ON + FSM=OFF → ACTIVE (mit Lux-Gate) ===
+      - conditions:
+          - condition: trigger
+            id: presence_on
+          - condition: state
+            entity_id: input_select.fsm_XX_RAUM_motion_state
+            state: "OFF"
+          - condition: state
+            entity_id: LIGHT_ENTITY
+            state: "off"
+          - condition: template
+            value_template: "{{ lux_dunkel }}"
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+            data:
+              option: "ACTIVE"
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_active_grace
+          - action: timer.start
+            target:
+              entity_id: timer.fsm_XX_RAUM_active_grace
+            data:
+              duration: "{{ grace_sec }}"
+          - action: scene.turn_on
+            target:
+              entity_id: SZENE_TAG
+
+      # === PRESENCE ON + FSM=ACTIVE → Grace reset ===
+      - conditions:
+          - condition: trigger
+            id: presence_on
+          - condition: state
+            entity_id: input_select.fsm_XX_RAUM_motion_state
+            state: "ACTIVE"
+        sequence:
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_active_grace
+          - action: timer.start
+            target:
+              entity_id: timer.fsm_XX_RAUM_active_grace
+            data:
+              duration: "{{ grace_sec }}"
+
+      # === PRESENCE ON + FSM=COOLDOWN → zurück zu ACTIVE ===
+      - conditions:
+          - condition: trigger
+            id: presence_on
+          - condition: state
+            entity_id: input_select.fsm_XX_RAUM_motion_state
+            state: "COOLDOWN"
+        sequence:
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_cooldown
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+            data:
+              option: "ACTIVE"
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_active_grace
+          - action: timer.start
+            target:
+              entity_id: timer.fsm_XX_RAUM_active_grace
+            data:
+              duration: "{{ grace_sec }}"
+
+      # === PRESENCE ON + FSM=MANUAL_ON → Grace starten (Übergang zu ACTIVE) ===
+      - conditions:
+          - condition: trigger
+            id: presence_on
+          - condition: state
+            entity_id: input_select.fsm_XX_RAUM_motion_state
+            state: "MANUAL_ON"
+        sequence:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+            data:
+              option: "ACTIVE"
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_active_grace
+          - action: timer.start
+            target:
+              entity_id: timer.fsm_XX_RAUM_active_grace
+            data:
+              duration: "{{ grace_sec }}"
+
+      # === PRESENCE OFF + FSM=ACTIVE → Grace läuft (kein Eingriff) ===
+      # Grace-Timer läuft bereits, kein neuer Start nötig
+      # (PIR: off→on Zyklen resetten den Grace über presence_on)
+
+      # ================================================================
+      # TIMER EXPIRY
+      # ================================================================
+
+      # === GRACE EXPIRED + PIR=off → COOLDOWN ===
+      # PIR: kein Re-Check nötig (off→on Zyklen)
+      # mmWave: hier Sensor-State prüfen! (AP-GR)
+      #   if states('SENSOR_ENTITY') == 'on' → zurück zu ACTIVE
+      # AP-15: timer.cancel erzeugt phantom idle-Event — Sensor-Check verhindert false COOLDOWN
+      - conditions:
+          - condition: trigger
+            id: grace_expired
+          - condition: state
+            entity_id: input_select.fsm_XX_RAUM_motion_state
+            state: "ACTIVE"
+          - condition: state
+            entity_id: SENSOR_ENTITY
+            state: "off"
+        sequence:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+            data:
+              option: "COOLDOWN"
+          - action: timer.cancel    # AP-09: cancel vor start
+            target:
+              entity_id: timer.fsm_XX_RAUM_cooldown
+          - action: timer.start
+            target:
+              entity_id: timer.fsm_XX_RAUM_cooldown
+            data:
+              duration: "{{ cooldown_sec }}"
+
+      # === COOLDOWN EXPIRED → OFF ===
+      - conditions:
+          - condition: trigger
+            id: cd_expired
+          - condition: state
+            entity_id: input_select.fsm_XX_RAUM_motion_state
+            state: "COOLDOWN"
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+            data:
+              option: "OFF"
+          - action: light.turn_off
+            target:
+              entity_id: LIGHT_ENTITY
+
+      # === MANUAL_OFF EXPIRED → OFF (idle-Guard PFLICHT — F7) ===
+      # idle-Guard: timer.cancel erzeugt active→idle → würde ohne Guard feuern
+      - conditions:
+          - condition: trigger
+            id: manual_off_expired
+          - condition: state    # F7-Guard: nur wenn wirklich abgelaufen
+            entity_id: timer.fsm_XX_RAUM_manual_off
+            state: "idle"
+          - condition: state
+            entity_id: input_select.fsm_XX_RAUM_motion_state
+            state: "MANUAL_OFF"
+        sequence:
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+            data:
+              option: "OFF"
+
+      # === MANUAL_ON EXPIRED → prüfe Anwesenheit ===
+      - conditions:
+          - condition: trigger
+            id: manual_off_expired
+          - condition: state    # F7-Guard: nur wenn wirklich abgelaufen
+            entity_id: timer.fsm_XX_RAUM_manual_off
+            state: "idle"
+          - condition: state
+            entity_id: input_select.fsm_XX_RAUM_motion_state
+            state: "MANUAL_ON"
+        sequence:
+          - choose:
+            # Jemand da → ACTIVE
+            - conditions:
+                - condition: state
+                  entity_id: SENSOR_ENTITY
+                  state: "on"
+              sequence:
+                - action: input_select.select_option
+                  target:
+                    entity_id: input_select.fsm_XX_RAUM_motion_state
+                  data:
+                    option: "ACTIVE"
+                - action: timer.cancel
+                  target:
+                    entity_id: timer.fsm_XX_RAUM_active_grace
+                - action: timer.start
+                  target:
+                    entity_id: timer.fsm_XX_RAUM_active_grace
+                  data:
+                    duration: "{{ grace_sec }}"
+            # Niemand da → OFF + Licht aus
+            default:
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.fsm_XX_RAUM_motion_state
+                data:
+                  option: "OFF"
+              - action: light.turn_off
+                target:
+                  entity_id: LIGHT_ENTITY
+
+      # ================================================================
+      # LIGHT STATE DETECTION (manual override detection)
+      # ================================================================
+
+      # === LIGHT ON (FSM-caused, Flag=on) → nur Flag reset ===
+      - conditions:
+          - condition: trigger
+            id: light_on
+          - condition: state
+            entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+            state: "on"
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_flag_watchdog
+
+      # === LIGHT ON (manuell, Flag=off) → MANUAL_ON ===
+      - conditions:
+          - condition: trigger
+            id: light_on
+          - condition: state
+            entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+            state: "off"
+        sequence:
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+          - action: timer.start
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+            data:
+              duration: "{{ manual_off_sec }}"
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+            data:
+              option: "MANUAL_ON"
+
+      # === LIGHT OFF (FSM-caused, Flag=on) → nur Flag reset ===
+      - conditions:
+          - condition: trigger
+            id: light_off
+          - condition: state
+            entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+            state: "on"
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_flag_watchdog
+
+      # === LIGHT OFF (manuell, Flag=off) → MANUAL_OFF ===
+      - conditions:
+          - condition: trigger
+            id: light_off
+          - condition: state
+            entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+            state: "off"
+        sequence:
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+          - action: timer.start
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+            data:
+              duration: "{{ manual_off_sec }}"
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+            data:
+              option: "MANUAL_OFF"
+
+      # ================================================================
+      # FLAG-WATCHDOG (F7-Guard: stuck Flag nach 30s resetten)
+      # ================================================================
+
+      # === Flag gesetzt → Watchdog starten ===
+      - conditions:
+          - condition: trigger
+            id: flag_set
+        sequence:
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_flag_watchdog
+          - action: timer.start
+            target:
+              entity_id: timer.fsm_XX_RAUM_flag_watchdog
+
+      # === Watchdog abgelaufen → Flag resetten ===
+      - conditions:
+          - condition: trigger
+            id: flag_watchdog_expired
+          - condition: state
+            entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+            state: "on"
+        sequence:
+          - action: input_boolean.turn_off
+            target:
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+
+      # ================================================================
+      # D-07 STARTUP RECOVERY
+      # Formel: FSM-States × Hardware-Zustände = 11 Cases
+      # ================================================================
+
+      # === HA START → Startup-Wait Timer starten ===
+      - conditions:
+          - condition: trigger
+            id: ha_started
+        sequence:
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_startup_wait
+          - action: timer.start
+            target:
+              entity_id: timer.fsm_XX_RAUM_startup_wait
+
+      # === STARTUP WAIT FINISHED → Reconciliation (alle 11 Cases) ===
+      - conditions:
+          - condition: trigger
+            id: startup_wait_finished
+        sequence:
+          - variables:
+              light_state: "{{ states('LIGHT_ENTITY') }}"
+              fsm_state: "{{ states('input_select.fsm_XX_RAUM_motion_state') }}"
+              grace_active: "{{ is_state('timer.fsm_XX_RAUM_active_grace', 'active') }}"
+          - choose:
+            # 1: Licht=on, FSM=OFF → MANUAL_ON + Timer
+            - conditions:
+                - condition: template
+                  value_template: "{{ light_state == 'on' and fsm_state == 'OFF' }}"
+              sequence:
+                - action: timer.cancel
+                  target:
+                    entity_id: timer.fsm_XX_RAUM_manual_off
+                - action: timer.start
+                  target:
+                    entity_id: timer.fsm_XX_RAUM_manual_off
+                  data:
+                    duration: "{{ manual_off_sec }}"
+                - action: input_select.select_option
+                  target:
+                    entity_id: input_select.fsm_XX_RAUM_motion_state
+                  data:
+                    option: "MANUAL_ON"
+
+            # 2: Licht=off, FSM=ACTIVE, Grace laufend → OFF
+            - conditions:
+                - condition: template
+                  value_template: "{{ light_state == 'off' and fsm_state == 'ACTIVE' and grace_active }}"
+              sequence:
+                - action: timer.cancel
+                  target:
+                    entity_id: timer.fsm_XX_RAUM_active_grace
+                - action: input_select.select_option
+                  target:
+                    entity_id: input_select.fsm_XX_RAUM_motion_state
+                  data:
+                    option: "OFF"
+
+            # 3: Licht=off, FSM=ACTIVE, Grace idle → COOLDOWN + Timer
+            - conditions:
+                - condition: template
+                  value_template: "{{ light_state == 'off' and fsm_state == 'ACTIVE' and not grace_active }}"
+              sequence:
+                - action: input_select.select_option
+                  target:
+                    entity_id: input_select.fsm_XX_RAUM_motion_state
+                  data:
+                    option: "COOLDOWN"
+                - action: timer.cancel
+                  target:
+                    entity_id: timer.fsm_XX_RAUM_cooldown
+                - action: timer.start
+                  target:
+                    entity_id: timer.fsm_XX_RAUM_cooldown
+                  data:
+                    duration: "{{ cooldown_sec }}"
+
+            # 4: Licht=off, FSM=COOLDOWN → OFF
+            - conditions:
+                - condition: template
+                  value_template: "{{ light_state == 'off' and fsm_state == 'COOLDOWN' }}"
+              sequence:
+                - action: timer.cancel
+                  target:
+                    entity_id: timer.fsm_XX_RAUM_cooldown
+                - action: input_select.select_option
+                  target:
+                    entity_id: input_select.fsm_XX_RAUM_motion_state
+                  data:
+                    option: "OFF"
+
+            # 5: Licht=on, FSM=ACTIVE, Grace laufend → kein Eingriff
+            # (Timer laufen bereits, kein Eingriff nötig)
+
+            # 6: Licht=on, FSM=COOLDOWN → ACTIVE + Grace
+            - conditions:
+                - condition: template
+                  value_template: "{{ light_state == 'on' and fsm_state == 'COOLDOWN' }}"
+              sequence:
+                - action: timer.cancel
+                  target:
+                    entity_id: timer.fsm_XX_RAUM_cooldown
+                - action: input_select.select_option
+                  target:
+                    entity_id: input_select.fsm_XX_RAUM_motion_state
+                  data:
+                    option: "ACTIVE"
+                - action: timer.cancel
+                  target:
+                    entity_id: timer.fsm_XX_RAUM_active_grace
+                - action: timer.start
+                  target:
+                    entity_id: timer.fsm_XX_RAUM_active_grace
+                  data:
+                    duration: "{{ grace_sec }}"
+
+            # 7: Licht=on, FSM=MANUAL_OFF → MANUAL_ON + Timer
+            - conditions:
+                - condition: template
+                  value_template: "{{ light_state == 'on' and fsm_state == 'MANUAL_OFF' }}"
+              sequence:
+                - action: timer.cancel
+                  target:
+                    entity_id: timer.fsm_XX_RAUM_manual_off
+                - action: timer.start
+                  target:
+                    entity_id: timer.fsm_XX_RAUM_manual_off
+                  data:
+                    duration: "{{ manual_off_sec }}"
+                - action: input_select.select_option
+                  target:
+                    entity_id: input_select.fsm_XX_RAUM_motion_state
+                  data:
+                    option: "MANUAL_ON"
+
+            # 8: Licht=on, FSM=MANUAL_ON → Timer neu starten (Deadlock-Fix F2)
+            # Nach Restart ist Timer idle — ohne Neustart kein Ausgang
+            - conditions:
+                - condition: template
+                  value_template: "{{ light_state == 'on' and fsm_state == 'MANUAL_ON' }}"
+              sequence:
+                - action: timer.cancel
+                  target:
+                    entity_id: timer.fsm_XX_RAUM_manual_off
+                - action: timer.start
+                  target:
+                    entity_id: timer.fsm_XX_RAUM_manual_off
+                  data:
+                    duration: "{{ manual_off_sec }}"
+
+            # 9: Licht=off, FSM=MANUAL_ON → OFF + alle Timer cancel
+            - conditions:
+                - condition: template
+                  value_template: "{{ light_state == 'off' and fsm_state == 'MANUAL_ON' }}"
+              sequence:
+                - action: timer.cancel
+                  target:
+                    entity_id:
+                      - timer.fsm_XX_RAUM_active_grace
+                      - timer.fsm_XX_RAUM_cooldown
+                      - timer.fsm_XX_RAUM_manual_off
+                - action: input_select.select_option
+                  target:
+                    entity_id: input_select.fsm_XX_RAUM_motion_state
+                  data:
+                    option: "OFF"
+
+            # 10: Licht=off, FSM=OFF → kein Eingriff (korrekt)
+            # 11: Licht=off, FSM=MANUAL_OFF → kein Eingriff (Timer läuft)
+            # (kein Branch nötig — default = kein Eingriff)

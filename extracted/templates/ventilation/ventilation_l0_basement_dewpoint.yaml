@@ -1,0 +1,137 @@
+# L0 — Kellerlüftung nach Taupunktvergleich (Innen vs. Außen)
+# lily-agent · CLAUDE_VENTILATION.md UC-1
+# Quelle: paul53 HomeMatic-Forum, meintechblog.de, thermal_comfort Integration
+#
+# Platzhalter:
+#   <temp_indoor>          — sensor.keller_temperatur
+#   <humidity_indoor>      — sensor.keller_luftfeuchtigkeit
+#   <temp_outdoor>         — sensor.aussentemperatur
+#   <humidity_outdoor>     — sensor.aussen_luftfeuchtigkeit
+#   <fan_entity>           — fan.keller_luefter ODER switch.keller_luefter
+#   <dewpoint_margin>      — Mindest-Taupunktdifferenz °C (typisch: 2–3)
+#   <min_outdoor_temp>     — Min. Außentemp. zum Lüften (typisch: 3)
+#   <max_indoor_humidity>  — Max. Innenfeuchte als Zwangs-Trigger (typisch: 70)
+#
+# Physik: Lüften lohnt nur wenn der Taupunkt AUSSEN niedriger ist als INNEN.
+#         Dann nimmt die einströmende Luft beim Erwärmen Feuchtigkeit auf.
+#
+# Taupunkt-Berechnung (Magnus-Formel, vereinfacht):
+#   Td = (243.12 × α) / (17.62 − α)
+#   α  = (17.62 × T) / (243.12 + T) + ln(RH/100)
+#
+# Hinweise:
+#   - Kellertemperatur ändert sich langsam → 15min Messintervall reicht
+#   - Sommerproblem: warme feuchte Außenluft im kühlen Keller kondensiert
+#   - Mold Indicator: thermal_comfort Integration liefert Taupunkt fertig
+#   - not_from: [unavailable, unknown] an allen Triggern
+#   - Hysterese: 2-3°C Differenz verhindert Flapping
+
+# --- Template-Sensor: Taupunkt-Differenz ---
+# Alternative: thermal_comfort Integration nutzen (HACS)
+
+template:
+  - sensor:
+      - name: "Keller Taupunkt Innen"
+        unique_id: keller_dewpoint_indoor
+        state: >
+          {% set t = states('<temp_indoor>') | float(none) %}
+          {% set rh = states('<humidity_indoor>') | float(none) %}
+          {% if t is not none and rh is not none and rh > 0 %}
+            {% set alpha = (17.62 * t) / (243.12 + t) + log(rh / 100) %}
+            {{ ((243.12 * alpha) / (17.62 - alpha)) | round(1) }}
+          {% else %}
+            unavailable
+          {% endif %}
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+
+      - name: "Keller Taupunkt Aussen"
+        unique_id: keller_dewpoint_outdoor
+        state: >
+          {% set t = states('<temp_outdoor>') | float(none) %}
+          {% set rh = states('<humidity_outdoor>') | float(none) %}
+          {% if t is not none and rh is not none and rh > 0 %}
+            {% set alpha = (17.62 * t) / (243.12 + t) + log(rh / 100) %}
+            {{ ((243.12 * alpha) / (17.62 - alpha)) | round(1) }}
+          {% else %}
+            unavailable
+          {% endif %}
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+
+      - name: "Keller Lueftung sinnvoll"
+        unique_id: keller_ventilation_useful
+        state: >
+          {% set dp_in = states('sensor.keller_taupunkt_innen') | float(none) %}
+          {% set dp_out = states('sensor.keller_taupunkt_aussen') | float(none) %}
+          {% set t_out = states('<temp_outdoor>') | float(none) %}
+          {% if dp_in is not none and dp_out is not none and t_out is not none %}
+            {{ (dp_in - dp_out) > <dewpoint_margin> and t_out > <min_outdoor_temp> }}
+          {% else %}
+            False
+          {% endif %}
+
+# --- Automation: Lüften AN ---
+
+automation:
+  - alias: "Keller Lueftung AN"
+    id: keller_ventilation_on
+    description: "Lueftet wenn Taupunkt aussen niedriger als innen"
+    mode: single
+    trigger:
+      - trigger: state
+        entity_id: sensor.keller_lueftung_sinnvoll
+        to: "True"
+        for: "00:15:00"
+        not_from:
+          - unavailable
+          - unknown
+        id: dewpoint_favorable
+      - trigger: numeric_state
+        entity_id: <humidity_indoor>
+        above: <max_indoor_humidity>
+        for: "00:10:00"
+        not_from:
+          - unavailable
+          - unknown
+        id: humidity_emergency
+    condition:
+      - condition: state
+        entity_id: <fan_entity>
+        state: "off"
+    action:
+      # ⚠️ WARNUNG: Lüfter/Fensteröffner schaltet sich physisch an.
+      - action: homeassistant.turn_on
+        target:
+          entity_id: <fan_entity>
+
+  # --- Automation: Lüften AUS ---
+
+  - alias: "Keller Lueftung AUS"
+    id: keller_ventilation_off
+    description: "Stoppt wenn Taupunktvergleich nicht mehr guenstig"
+    mode: single
+    trigger:
+      - trigger: state
+        entity_id: sensor.keller_lueftung_sinnvoll
+        to: "False"
+        for: "00:05:00"
+        not_from:
+          - unavailable
+          - unknown
+      - trigger: state
+        entity_id: <fan_entity>
+        to: "on"
+        for: "02:00:00"
+        id: max_runtime
+    condition:
+      - condition: state
+        entity_id: <fan_entity>
+        state: "on"
+    action:
+      # ⚠️ WARNUNG: Lüfter/Fensteröffner schaltet sich physisch aus.
+      - action: homeassistant.turn_off
+        target:
+          entity_id: <fan_entity>

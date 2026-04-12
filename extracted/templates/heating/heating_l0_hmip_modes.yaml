@@ -1,0 +1,54 @@
+# ============================================================
+# Heating L0 — HmIP Boost / Urlaub / Profilwechsel
+# lily-agent | SmarthomeLily | GPL v3
+#
+# PLATZHALTER:
+#   DEVICE_ID        → device_id des TRV/Thermostats
+#   DEVICE_ADDRESS   → HW-Adresse (z.B. 00155F29AB1234)
+#   BOOST_TEMP       → Boost-Temperatur (z.B. 25.0)
+#   BOOST_MINUTES    → Boost-Dauer in Minuten (z.B. 30)
+#   AWAY_TEMP        → Urlaubs-Temperatur (z.B. 16.0)
+#
+# DEPLOY:
+#   1. Script → scripts.yaml oder packages/
+#   2. ha core restart
+# ============================================================
+
+# ── SCRIPTS ──
+
+script:
+  heating_boost_DEVICE_NAME:
+    alias: "Heizung DEVICE_NAME Boost"
+    description: "Boost fuer BOOST_MINUTES Min auf BOOST_TEMP°C"
+    sequence:
+      - action: homematicip_local.put_paramset
+        data:
+          device_id: "DEVICE_ID"
+          paramset_key: VALUES
+          paramset:
+            SET_POINT_MODE: 1
+            SET_POINT_TEMPERATURE: BOOST_TEMP
+
+  heating_urlaub_DEVICE_NAME:
+    alias: "Heizung DEVICE_NAME Urlaub"
+    description: "Urlaubsmodus: AWAY_TEMP°C fuer 7 Tage"
+    sequence:
+      - action: homematicip_local.enable_away_mode_by_duration
+        data:
+          device_id: "DEVICE_ID"
+          away_temperature: AWAY_TEMP
+          hours: 168
+          minutes: 0
+
+  heating_profil_DEVICE_NAME:
+    alias: "Heizung DEVICE_NAME Profil wechseln"
+    description: "Zeitprofil umschalten (1, 2 oder 3)"
+    fields:
+      profile_id:
+        description: "Profil-Nummer (1-3)"
+        example: 2
+    sequence:
+      - action: homematicip_local.set_schedule_profile
+        data:
+          device_id: "DEVICE_ID"
+          profile_id: "{{ profile_id }}"

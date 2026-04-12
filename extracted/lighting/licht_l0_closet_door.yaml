@@ -1,0 +1,40 @@
+# INFO: LIA Muster — Schrank-/Abstellraum-Licht (Tuer-basiert)
+# INFO: Domain: licht
+# INFO: Level: L0
+# INFO: Community-Equivalent: Closet/Pantry/Cupboard Lighting (15k Views)
+# INFO: Pattern: Door open → light on, door close → light off
+# INFO: Prerequisite: binary_sensor door/window, light/switch
+
+automation:
+  - id: lia_abstellraum_licht  # DEPLOY: lia_XX_RAUM_tuer_licht
+    alias: "Abstellraum — Licht bei Tuer"
+    description: "Licht an wenn Tuer offen, aus wenn zu"
+    mode: restart
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.abstellraum_tuer  # DEPLOY: door sensor
+        not_from: [unavailable, unknown]
+    conditions: []
+    actions:
+      - choose:
+          - conditions:
+              - condition: state
+                entity_id: binary_sensor.abstellraum_tuer
+                state: "on"
+            sequence:
+              - action: light.turn_on
+                target:
+                  entity_id: light.abstellraum  # DEPLOY: light entity
+          - conditions:
+              - condition: state
+                entity_id: binary_sensor.abstellraum_tuer
+                state: "off"
+            sequence:
+              - delay:
+                  seconds: 5  # DEPLOY: delay before off (door swing) / Verzoegerung vor Aus (Tuer schwingt)
+              - condition: state
+                entity_id: binary_sensor.abstellraum_tuer
+                state: "off"
+              - action: light.turn_off
+                target:
+                  entity_id: light.abstellraum  # DEPLOY

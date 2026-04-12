@@ -1,0 +1,88 @@
+# INFO: LIA Muster — Heizgruppen-Management
+# INFO: Domain: heizung / control
+# INFO: Level: Automation (Phase 3.3)
+# INFO: Prerequisite: automation_room_controller deployed per room
+#
+# Groups multiple rooms into heating zones with shared strategies:
+# - "EG Wohnen": Wohnzimmer + Kueche + Flur
+# - "OG Schlafen": Schlafzimmer + Bad + Kinderzimmer
+#
+# Group actions cascade to all member rooms via their controllers.
+# Group mode overrides individual room modes (unless room is in boost/frost).
+#
+# Gruppiert mehrere Raeume in Heizzonen mit gemeinsamer Strategie.
+# Gruppen-Aktionen kaskadieren auf alle Mitglieder-Controller.
+# Gruppen-Modus ueberschreibt Einzel-Modus (ausser Boost/Frost).
+
+# ── Input helpers (per group) ──────────────────────────────────────────
+input_select:
+  lia_gruppe_eg_wohnen_mode:  # DEPLOY: Gruppenname
+    name: "EG Wohnen Modus"  # DEPLOY
+    options:
+      - auto
+      - comfort
+      - eco
+      - frost
+      - "off"
+    icon: mdi:home-group
+    # INFO: No "boost" at group level — boost is always per room.
+
+input_text:
+  lia_gruppe_eg_wohnen_members:  # DEPLOY: Gruppenname
+    name: "EG Wohnen Mitglieder"  # DEPLOY
+    icon: mdi:format-list-bulleted
+    max: 255
+    # INFO: Comma-separated list of room controller mode entities.
+    # Example: "input_select.wohnzimmer_ctrl_mode,input_select.kueche_ctrl_mode,input_select.flur_ctrl_mode"
+    # DEPLOY: set value during installation
+
+# ── Template sensors ───────────────────────────────────────────────────
+template:
+  - sensor:
+      # Group status summary
+      # Gruppen-Status Zusammenfassung
+      - name: "EG Wohnen Status"  # DEPLOY: Gruppenname
+        unique_id: lia_gruppe_eg_wohnen_status  # DEPLOY
+        icon: mdi:home-thermometer
+        state: "{{ states('input_select.lia_gruppe_eg_wohnen_mode') }}"  # DEPLOY
+        attributes:
+          members: "{{ states('input_text.lia_gruppe_eg_wohnen_members') }}"  # DEPLOY
+          member_count: >-
+            {% set m = states('input_text.lia_gruppe_eg_wohnen_members') %}
+            {# DEPLOY: Gruppenname #}
+            {% if m not in ['unknown', 'unavailable', ''] %}
+              {{ m.split(',') | length }}
+            {% else %}0{% endif %}
+
+# ── Automations ────────────────────────────────────────────────────────
+automation:
+  # Group mode change → cascade to all member rooms
+  # Gruppen-Modus Wechsel → auf alle Mitglieder kaskadieren
+  - alias: "LIA Gruppe EG Wohnen Modus"  # DEPLOY: Gruppenname
+    id: lia_gruppe_eg_wohnen_mode_cascade  # DEPLOY
+    trigger:
+      - platform: state
+        entity_id: input_select.lia_gruppe_eg_wohnen_mode  # DEPLOY
+        not_from:
+          - "unavailable"
+          - "unknown"
+    action:
+      - variables:
+          new_mode: "{{ states('input_select.lia_gruppe_eg_wohnen_mode') }}"
+          # DEPLOY: Gruppenname (beide entity_ids oben anpassen)
+          members: >-
+            {{ states('input_text.lia_gruppe_eg_wohnen_members')
+               | default('', true) }}
+      - repeat:
+          for_each: "{{ members.split(',') | map('trim') | reject('eq', '') | list }}"
+          sequence:
+            - condition: template
+              value_template: >-
+                {# Don't override boost or frost — those are safety/user overrides #}
+                {% set current = states(repeat.item) %}
+                {{ current not in ['boost', 'frost'] }}
+            - action: input_select.select_option
+              target:
+                entity_id: "{{ repeat.item }}"
+              data:
+                option: "{{ new_mode }}"

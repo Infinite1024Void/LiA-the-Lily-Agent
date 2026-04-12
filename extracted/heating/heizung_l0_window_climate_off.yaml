@@ -1,0 +1,98 @@
+# INFO: LIA Muster — Fenster offen → Heizung aus → Fenster zu → Restore
+# INFO: Domain: heizung
+# INFO: Level: L0
+# INFO: Community-Equivalent: Window Open Climate Off (92k Views)
+# INFO: Pattern: Window open → save HVAC mode → climate off → window close → restore
+# INFO: Prerequisite: binary_sensor (window/door), climate entity
+#
+# Saves HVAC mode in an input_text before turning off.
+# Speichert den HVAC-Mode in einem input_text vor dem Ausschalten.
+# Restart-safe: input_text is persistent, wait_for_trigger is not.
+# Restart-safe: input_text ist persistent, wait_for_trigger nicht.
+# Therefore: separate ON/OFF automations instead of wait_for_trigger.
+# Daher: separate ON/OFF Automationen statt wait_for_trigger.
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_text:
+  lia_05_bad_saved_hvac_mode:  # DEPLOY: lia_XX_RAUM_saved_hvac_mode
+    name: "Bad — Gespeicherter HVAC-Modus"
+    # No initial: — AP-10
+    # Kein initial: — AP-10
+    max: 20
+
+# ── Automations ──────────────────────────────────────────────────────
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  - id: lia_05_bad_window_heizung_aus  # DEPLOY: lia_XX_RAUM_window_heizung_aus
+    alias: "05 Bad — Fenster offen → Heizung AUS"
+    description: "Speichert HVAC-Mode und schaltet Heizung aus bei offenem Fenster"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.bad_fenster  # DEPLOY: window/door sensor
+        to: "on"
+        for:
+          seconds: 30  # DEPLOY: delay before turning off (prevent brief openings)
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      # Only if heating is not already off
+      # Nur wenn Heizung nicht bereits aus
+      - condition: not
+        conditions:
+          - condition: state
+            entity_id: climate.bad_heizung  # DEPLOY: climate entity
+            state: "off"
+    actions:
+      # Save HVAC mode
+      # HVAC-Mode speichern
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.lia_05_bad_saved_hvac_mode  # DEPLOY: match helper
+        data:
+          value: "{{ states('climate.bad_heizung') }}"
+          # DEPLOY: climate entity — speichert hvac_mode (heat, auto, off, ...)
+      # Turn off heating
+      # Heizung ausschalten
+      - action: climate.turn_off
+        target:
+          entity_id: climate.bad_heizung  # DEPLOY: climate entity
+      # OPTIONAL: Notification
+      # - action: notify.mobile_app
+      #   data:
+      #     message: "Fenster Bad offen — Heizung aus"
+
+  - id: lia_05_bad_window_heizung_restore  # DEPLOY: lia_XX_RAUM_window_heizung_restore
+    alias: "05 Bad — Fenster zu → Heizung Restore"
+    description: "Stellt HVAC-Mode nach Fenster-Schliessen wieder her"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.bad_fenster  # DEPLOY: same window sensor
+        to: "off"
+        for:
+          seconds: 15  # DEPLOY: delay after closing
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      # Only if a mode was saved
+      # Nur wenn ein Mode gespeichert ist
+      - condition: template
+        value_template: "{{ states('input_text.lia_05_bad_saved_hvac_mode') not in ['', 'unknown', 'unavailable'] }}"
+        # DEPLOY: match helper entity
+    actions:
+      - action: climate.set_hvac_mode
+        target:
+          entity_id: climate.bad_heizung  # DEPLOY: climate entity
+        data:
+          hvac_mode: "{{ states('input_text.lia_05_bad_saved_hvac_mode') }}"
+          # DEPLOY: match helper entity
+      # Clear saved mode
+      # Gespeicherten Mode loeschen
+      - action: input_text.set_value
+        target:
+          entity_id: input_text.lia_05_bad_saved_hvac_mode  # DEPLOY: match helper
+        data:
+          value: ""

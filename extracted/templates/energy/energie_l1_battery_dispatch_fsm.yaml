@@ -1,0 +1,344 @@
+# INFO: LIA Muster — Batterie-Lade/Entlade-FSM
+# INFO: Domain: energie
+# INFO: Level: L1 (input_select State Machine)
+# INFO: Pattern: PV-Produktion + Strompreis → Lade/Entlade-Entscheidung
+# INFO: Prerequisite: Batterie-Integration (Marstek/Senec/BYD/Tesla), PV-Sensor, optional Preissensor
+# INFO: Community-Equivalent: Battery Charge Optimization, Senec V3 Control
+#
+# States: IDLE → CHARGING_SOLAR → CHARGING_GRID_CHEAP → HOLDING → DISCHARGING_EXPENSIVE → EMERGENCY
+#
+# Logic:
+# - PV excess > threshold → CHARGING_SOLAR (free charging)
+# - Electricity price < cheap_threshold → CHARGING_GRID_CHEAP (cheap grid charging)
+# - Electricity price > expensive_threshold + SoC > min → DISCHARGING_EXPENSIVE (expensive discharge = save money)
+# - SoC < emergency_soc → EMERGENCY (stop discharging, secure emergency power)
+# - Otherwise → HOLDING (do nothing, hold battery)
+# Logik:
+# - PV-Ueberschuss > threshold → CHARGING_SOLAR (kostenlos laden)
+# - Strompreis < cheap_threshold → CHARGING_GRID_CHEAP (billig vom Netz laden)
+# - Strompreis > expensive_threshold + SoC > min → DISCHARGING_EXPENSIVE (teuer entladen = Geld sparen)
+# - SoC < emergency_soc → EMERGENCY (nicht weiter entladen, Notstrom sichern)
+# - Sonst → HOLDING (nichts tun, Batterie halten)
+#
+# DEPLOY: Batterie-Steuerung ist herstellerabhaengig.
+# Marstek: number.marstek_charge_mode, select.marstek_mode
+# Senec: switch.senec_grid_charge, number.senec_charge_limit
+# BYD: ueber Wechselrichter (Fronius/SMA/Huawei)
+# Die Actions muessen an die eigene Integration angepasst werden.
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_select:
+  lia_batterie_dispatch_state:
+    name: "Batterie Dispatch Status"
+    options:
+      - idle
+      - charging_solar
+      - charging_grid_cheap
+      - holding
+      - discharging_expensive
+      - emergency
+    icon: mdi:battery-charging
+
+input_boolean:
+  lia_batterie_dispatch_aktiv:
+    name: "Batterie-Dispatch aktiv"
+    icon: mdi:battery-sync
+
+input_number:
+  lia_batterie_pv_excess_threshold:
+    name: "PV-Ueberschuss Schwelle"
+    min: 100
+    max: 5000
+    step: 100
+    unit_of_measurement: "W"
+    # Kein initial: — AP-10. DEPLOY: via HA UI setzen (Default: 500W)
+
+  lia_batterie_soc_min:
+    name: "Batterie SoC Minimum"
+    min: 5
+    max: 50
+    step: 5
+    unit_of_measurement: "%"
+    # Kein initial: — AP-10. DEPLOY: via HA UI setzen (Default: 10%)
+
+  lia_batterie_soc_emergency:
+    name: "Batterie SoC Emergency"
+    min: 5
+    max: 30
+    step: 5
+    unit_of_measurement: "%"
+    # Kein initial: — AP-10. DEPLOY: via HA UI setzen (Default: 15%)
+
+  lia_batterie_preis_cheap:
+    name: "Preis-Schwelle Guenstig Laden"
+    min: 0
+    max: 50
+    step: 1
+    unit_of_measurement: "ct/kWh"
+    # Kein initial: — AP-10. DEPLOY: via HA UI setzen (Default: 15)
+
+  lia_batterie_preis_expensive:
+    name: "Preis-Schwelle Teuer Entladen"
+    min: 10
+    max: 80
+    step: 1
+    unit_of_measurement: "ct/kWh"
+    # Kein initial: — AP-10. DEPLOY: via HA UI setzen (Default: 35)
+
+timer:
+  lia_batterie_dispatch_debounce:
+    name: "Batterie Dispatch Debounce"
+    duration: "00:03:00"  # INFO: Verhindert Flapping bei PV-Schwankungen
+    restore: true
+
+# ── Automation: Batterie Dispatch FSM ────────────────────────────────
+automation:
+  - id: lia_batterie_dispatch_fsm
+    alias: "Batterie — Dispatch FSM"
+    description: "PV + Preis → Batterie Lade/Entlade-Entscheidung"
+    mode: queued
+    max: 5
+    triggers:
+      # PV production changes
+      # PV-Produktion aendert sich
+      - trigger: state
+        entity_id: sensor.pv_leistung  # DEPLOY: PV power sensor (W)
+        not_from: [unavailable, unknown]
+        id: pv_change
+      # Electricity price changes
+      # Strompreis aendert sich
+      - trigger: state
+        entity_id: sensor.strompreis  # DEPLOY: Tibber/Nordpool/aWATTar Sensor
+        not_from: [unavailable, unknown]
+        id: price_change
+      # Battery SoC changes
+      # Batterie SoC aendert sich
+      - trigger: state
+        entity_id: sensor.batterie_soc  # DEPLOY: Battery SoC sensor (%)
+        not_from: [unavailable, unknown]
+        id: soc_change
+      # Debounce expired
+      # Debounce abgelaufen
+      - trigger: state
+        entity_id: timer.lia_batterie_dispatch_debounce
+        from: active
+        to: idle
+        not_from: [unavailable, unknown]
+        id: debounce_done
+      # Periodic reconciliation — catches sensor recovery after unavailable
+      # Periodische Reconciliation — fangt Sensor-Recovery nach unavailable
+      - trigger: time_pattern
+        minutes: "/5"
+        id: periodic_reconcile
+      # HA-Restart
+      - trigger: event
+        event_type: homeassistant_started
+        id: ha_restart
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_batterie_dispatch_aktiv
+        state: "on"
+    actions:
+      - variables:
+          state: "{{ states('input_select.lia_batterie_dispatch_state') }}"
+          pv_power: "{{ states('sensor.pv_leistung') | float(0) }}"
+          soc: "{{ states('sensor.batterie_soc') | float(50) }}"
+          # DEPLOY: Preissensor pruefen, EUR/kWh vs ct/kWh
+          price_raw: "{{ states('sensor.strompreis') | float(25) }}"
+          price: "{{ price_raw * 100 if price_raw < 1 else price_raw }}"
+          pv_threshold: "{{ states('input_number.lia_batterie_pv_excess_threshold') | float(500) }}"
+          soc_min: "{{ states('input_number.lia_batterie_soc_min') | float(10) }}"
+          soc_emergency: "{{ states('input_number.lia_batterie_soc_emergency') | float(15) }}"
+          price_cheap: "{{ states('input_number.lia_batterie_preis_cheap') | float(15) }}"
+          price_expensive: "{{ states('input_number.lia_batterie_preis_expensive') | float(35) }}"
+          # Ziel-State berechnen (Prioritaet: Emergency > Solar > Grid Cheap > Discharge > Hold > Idle)
+          new_state: >-
+            {% if soc | float <= soc_emergency | float %}emergency
+            {% elif pv_power | float > pv_threshold | float and soc | float < 100 %}charging_solar
+            {% elif price | float < price_cheap | float and soc | float < 90 %}charging_grid_cheap
+            {% elif price | float > price_expensive | float and soc | float > soc_min | float %}discharging_expensive
+            {% elif soc | float >= 90 %}holding
+            {% else %}idle{% endif %}
+      - choose:
+          # ── HA-Restart → Reconciliation ────────────────────
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              - delay:
+                  seconds: 30
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_batterie_dispatch_state
+                data:
+                  option: "{{ new_state }}"
+
+          # ── Periodic reconciliation → check state ──────────
+          # ── Periodische Reconciliation → State pruefen ────
+          - conditions:
+              - condition: trigger
+                id: periodic_reconcile
+              - condition: template
+                value_template: "{{ new_state != state }}"
+            sequence:
+              - if:
+                  - condition: template
+                    value_template: "{{ new_state == 'emergency' }}"
+                then:
+                  - action: input_select.select_option
+                    target:
+                      entity_id: input_select.lia_batterie_dispatch_state
+                    data:
+                      option: emergency
+                else:
+                  - action: timer.cancel
+                    target:
+                      entity_id: timer.lia_batterie_dispatch_debounce
+                  - action: timer.start
+                    target:
+                      entity_id: timer.lia_batterie_dispatch_debounce
+
+          # ── Sensor change → start debounce ───────────────
+          # ── Sensor-Change → Debounce starten ──────────────
+          - conditions:
+              - condition: trigger
+                id:
+                  - pv_change
+                  - price_change
+                  - soc_change
+              - condition: template
+                value_template: "{{ new_state != state }}"
+            sequence:
+              # Emergency immediately, without debounce
+              # Emergency sofort, ohne Debounce
+              - if:
+                  - condition: template
+                    value_template: "{{ new_state == 'emergency' }}"
+                then:
+                  - action: input_select.select_option
+                    target:
+                      entity_id: input_select.lia_batterie_dispatch_state
+                    data:
+                      option: emergency
+                else:
+                  - action: timer.cancel
+                    target:
+                      entity_id: timer.lia_batterie_dispatch_debounce
+                  - action: timer.start
+                    target:
+                      entity_id: timer.lia_batterie_dispatch_debounce
+
+          # ── Debounce expired → change state ──────────────
+          # ── Debounce abgelaufen → State wechseln ──────────
+          - conditions:
+              - condition: trigger
+                id: debounce_done
+            sequence:
+              - condition: template
+                value_template: "{{ new_state != state }}"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_batterie_dispatch_state
+                data:
+                  option: "{{ new_state }}"
+
+  # ── Automation: State change → control battery ────────────────────
+  # ── Automation: State-Wechsel → Batterie steuern ──────────────────
+  - id: lia_batterie_dispatch_actions
+    alias: "Batterie — Dispatch Actions"
+    description: "Setzt Batterie-Modus basierend auf Dispatch-State"
+    mode: queued
+    max: 5
+    triggers:
+      - trigger: state
+        entity_id: input_select.lia_batterie_dispatch_state
+        not_from: [unavailable, unknown]
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_batterie_dispatch_aktiv
+        state: "on"
+    actions:
+      - variables:
+          dispatch: "{{ states('input_select.lia_batterie_dispatch_state') }}"
+      - choose:
+          # ── CHARGING_SOLAR: PV-Ueberschuss laden ──────────
+          - conditions:
+              - condition: template
+                value_template: "{{ dispatch == 'charging_solar' }}"
+            sequence:
+              # DEPLOY: Batterie auf Solar-Laden setzen (herstellerabhaengig)
+              # Marstek: select.marstek_mode → "Solar Priority"
+              # Senec: switch.senec_grid_charge → off
+              - action: persistent_notification.create
+                data:
+                  title: "🔋☀️ Batterie: Solar-Laden"
+                  message: "PV-Ueberschuss → Batterie wird geladen"
+                  notification_id: lia_battery_dispatch
+
+          # ── CHARGING_GRID_CHEAP: Billig vom Netz laden ────
+          - conditions:
+              - condition: template
+                value_template: "{{ dispatch == 'charging_grid_cheap' }}"
+            sequence:
+              # DEPLOY: Batterie auf Netz-Laden setzen
+              # Marstek: select.marstek_mode → "Grid Charge"
+              # Senec: switch.senec_grid_charge → on
+              - action: persistent_notification.create
+                data:
+                  title: "🔋💰 Batterie: Guenstig Laden"
+                  message: "Niedriger Strompreis → Batterie laedt vom Netz"
+                  notification_id: lia_battery_dispatch
+
+          # ── DISCHARGING_EXPENSIVE: Teuer entladen ─────────
+          - conditions:
+              - condition: template
+                value_template: "{{ dispatch == 'discharging_expensive' }}"
+            sequence:
+              # DEPLOY: Batterie auf Entladen setzen
+              # Marstek: select.marstek_mode → "Discharge"
+              # Senec: automatisch bei hohem Preis
+              - action: persistent_notification.create
+                data:
+                  title: "🔋⚡ Batterie: Entladen"
+                  message: "Hoher Strompreis → Batterie versorgt Haus"
+                  notification_id: lia_battery_dispatch
+
+          # ── HOLDING: Batterie halten ──────────────────────
+          - conditions:
+              - condition: template
+                value_template: "{{ dispatch == 'holding' }}"
+            sequence:
+              # DEPLOY: Batterie auf Hold/Standby setzen
+              - action: persistent_notification.create
+                data:
+                  title: "🔋 Batterie: Halten"
+                  message: "SoC {{ states('sensor.batterie_soc') }}% — Batterie haelt"
+                  notification_id: lia_battery_dispatch
+
+          # ── EMERGENCY: Nicht weiter entladen ──────────────
+          - conditions:
+              - condition: template
+                value_template: "{{ dispatch == 'emergency' }}"
+            sequence:
+              # DEPLOY: Batterie-Entladung stoppen
+              - action: persistent_notification.create
+                data:
+                  title: "🔋🚨 Batterie: Emergency"
+                  message: "SoC kritisch ({{ states('sensor.batterie_soc') }}%) — Entladung gestoppt"
+                  notification_id: lia_battery_dispatch
+              - action: notify.mobile_app_andy  # DEPLOY: notification target
+                data:
+                  title: "🔋 Batterie SoC kritisch"
+                  message: "SoC {{ states('sensor.batterie_soc') }}% — Entladung gestoppt"
+
+          # ── IDLE: Nichts tun ──────────────────────────────
+          - conditions:
+              - condition: template
+                value_template: "{{ dispatch == 'idle' }}"
+            sequence:
+              # DEPLOY: Batterie auf Auto/Normal setzen
+              - action: persistent_notification.create
+                data:
+                  title: "🔋 Batterie: Idle"
+                  message: "Normalbetrieb — keine aktive Steuerung"
+                  notification_id: lia_battery_dispatch

@@ -1,0 +1,81 @@
+# templates/heating/schedule/schedule_preset_bathroom.yaml
+# lily-agent · HmIP Schedule Preset: Bathroom
+#
+# Profil:   Badezimmer — kurze Wärme-Peaks Morgens + Abends
+# Basis:    17°C
+# Morgens:  23°C  06:00–08:00 (Dusche/Waschen)
+# Abends:   23°C  19:00–21:00 (Abendpflege/Bad)
+# Wochenende: 23°C 07:00–09:00 + 19:00–21:30
+#
+# Verwendung:
+#   lia hmip heating apply climate.ENTITY --file schedule_preset_bathroom.yaml
+
+MONDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "06:00"
+      endtime: "08:00"
+      temperature: 23.0
+    - starttime: "19:00"
+      endtime: "21:00"
+      temperature: 23.0
+
+TUESDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "06:00"
+      endtime: "08:00"
+      temperature: 23.0
+    - starttime: "19:00"
+      endtime: "21:00"
+      temperature: 23.0
+
+WEDNESDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "06:00"
+      endtime: "08:00"
+      temperature: 23.0
+    - starttime: "19:00"
+      endtime: "21:00"
+      temperature: 23.0
+
+THURSDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "06:00"
+      endtime: "08:00"
+      temperature: 23.0
+    - starttime: "19:00"
+      endtime: "21:00"
+      temperature: 23.0
+
+FRIDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "06:00"
+      endtime: "08:00"
+      temperature: 23.0
+    - starttime: "19:00"
+      endtime: "21:30"
+      temperature: 23.0
+
+SATURDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "07:00"
+      endtime: "09:00"
+      temperature: 23.0
+    - starttime: "19:00"
+      endtime: "21:30"
+      temperature: 23.0
+
+SUNDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "07:00"
+      endtime: "09:00"
+      temperature: 23.0
+    - starttime: "19:00"
+      endtime: "21:00"
+      temperature: 23.0

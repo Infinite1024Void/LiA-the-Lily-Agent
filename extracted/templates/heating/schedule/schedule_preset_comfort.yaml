@@ -1,0 +1,75 @@
+# templates/heating/schedule/schedule_preset_comfort.yaml
+# lily-agent · HmIP Schedule Preset: Comfort
+#
+# Profil:   Komfort — klassisches Wochenprogramm für Wohnräume
+# Basis:    17°C (Nacht / Abwesenheit)
+# Morgens:  21°C  06:00–09:00
+# Abends:   21°C  17:00–23:00
+# Wochenende: 21°C 07:00–23:00 (länger)
+#
+# Verwendung:
+#   lia hmip heating apply climate.ENTITY --file schedule_preset_comfort.yaml
+
+MONDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "06:00"
+      endtime: "09:00"
+      temperature: 21.0
+    - starttime: "17:00"
+      endtime: "23:00"
+      temperature: 21.0
+
+TUESDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "06:00"
+      endtime: "09:00"
+      temperature: 21.0
+    - starttime: "17:00"
+      endtime: "23:00"
+      temperature: 21.0
+
+WEDNESDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "06:00"
+      endtime: "09:00"
+      temperature: 21.0
+    - starttime: "17:00"
+      endtime: "23:00"
+      temperature: 21.0
+
+THURSDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "06:00"
+      endtime: "09:00"
+      temperature: 21.0
+    - starttime: "17:00"
+      endtime: "23:00"
+      temperature: 21.0
+
+FRIDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "06:00"
+      endtime: "09:00"
+      temperature: 21.0
+    - starttime: "17:00"
+      endtime: "23:30"
+      temperature: 21.0
+
+SATURDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "07:00"
+      endtime: "23:00"
+      temperature: 21.0
+
+SUNDAY:
+  base_temperature: 17.0
+  periods:
+    - starttime: "07:00"
+      endtime: "22:30"
+      temperature: 21.0

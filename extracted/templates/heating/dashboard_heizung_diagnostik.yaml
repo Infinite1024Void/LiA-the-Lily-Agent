@@ -1,0 +1,224 @@
+# INFO: LIA Dashboard — Heizungs-Diagnostik
+# INFO: Domain: heizung / control / diagnostik
+# INFO: Level: Dashboard (Default bei Installation)
+# INFO: Prerequisite: helper_thermal_inertia, helper_heating_degree_days,
+#       helper_hysteresis_etrv, helper_valve_characteristic deployed
+#
+# Dashboard /heizung-diagnostik/ — zeigt alle Phase-1-Messdaten:
+# - Aufheizzeiten pro Raum
+# - Abkuehlraten (thermische Traegheit)
+# - Hysterese pro eTRV
+# - Ventilkennlinien
+# - Soll/Ist-Abweichung
+# - Aussentemperatur-Bin + Heizgradtage
+#
+# DEPLOY: Dieses Template wird PRO RAUM wiederholt.
+# Jeder Raum-Abschnitt wird mit dem Raumnamen und den
+# passenden Entity-IDs befuellt.
+
+title: "Heizungs-Diagnostik"
+path: heizung-diagnostik
+icon: mdi:chart-timeline-variant-shimmer
+type: sections
+
+sections:
+  # ══════════════════════════════════════════════════════════════════════
+  # SECTION 1: Ueberblick — Wetter + Heizlast
+  # ══════════════════════════════════════════════════════════════════════
+  - title: "Aussen & Heizlast"
+    cards:
+      - type: tile
+        entity: sensor.aussen_temperatur  # DEPLOY: outdoor temp sensor
+        name: "Außentemperatur"
+        icon: mdi:thermometer
+
+      - type: tile
+        entity: sensor.aussen_temperatur_bin  # from helper_heating_degree_days
+        name: "Temperatur-Bin"
+        icon: mdi:thermometer-lines
+        color: >-
+          {% set b = states('sensor.aussen_temperatur_bin') %}
+          {% if b == 'frost' %}blue
+          {% elif b == 'kalt' %}cyan
+          {% elif b == 'kuhl' %}teal
+          {% elif b == 'mild' %}green
+          {% else %}orange{% endif %}
+
+      - type: tile
+        entity: sensor.heizgradtage_heute  # from helper_heating_degree_days
+        name: "Heizgradtage heute"
+        icon: mdi:thermometer-minus
+
+  # ══════════════════════════════════════════════════════════════════════
+  # SECTION 2: Raum-Vergleich — Aufheizzeiten
+  # ══════════════════════════════════════════════════════════════════════
+  - title: "Aufheizzeiten — Raumvergleich"
+    cards:
+      # INFO: One tile per room. Shows lead time (minutes to reach target).
+      # Rooms with high lead time = slow heating (FBH) or undersized radiator.
+      # DEPLOY: Repeat this tile for each room
+      - type: tile
+        entity: sensor.wohnzimmer_vorlaufzeit  # DEPLOY: from thermal_inertia
+        name: "Wohnzimmer"  # DEPLOY: Raum
+        icon: mdi:clock-start
+        color: >-
+          {% set m = states('sensor.wohnzimmer_vorlaufzeit') | float(0) %}
+          {% if m <= 15 %}green
+          {% elif m <= 45 %}orange
+          {% else %}red{% endif %}
+
+      # DEPLOY: weitere Raeume hier einfuegen (copy block above)
+
+  # ══════════════════════════════════════════════════════════════════════
+  # SECTION 3: Raum-Vergleich — Hysterese
+  # ══════════════════════════════════════════════════════════════════════
+  - title: "Hysterese — Raumvergleich"
+    cards:
+      # INFO: Shows hysteresis band width per room.
+      # Narrow band = precise TRV. Wide band = sluggish TRV.
+      # DEPLOY: Repeat this tile for each room
+      - type: tile
+        entity: sensor.wohnzimmer_hysterese_breite  # DEPLOY: from hysteresis_etrv
+        name: "Wohnzimmer"  # DEPLOY: Raum
+        icon: mdi:arrow-expand-horizontal
+        color: >-
+          {% set h = states('sensor.wohnzimmer_hysterese_breite') | float(0) %}
+          {% if h <= 0.5 %}green
+          {% elif h <= 1.0 %}orange
+          {% else %}red{% endif %}
+
+      # DEPLOY: weitere Raeume hier einfuegen
+
+  # ══════════════════════════════════════════════════════════════════════
+  # SECTION 4: Raum-Detail (wiederholen pro Raum)
+  # ══════════════════════════════════════════════════════════════════════
+  # DEPLOY: Diesen gesamten Section-Block pro Raum kopieren
+  - title: "Wohnzimmer — Detail"  # DEPLOY: Raum
+    cards:
+      # ── Soll / Ist / Delta ──
+      - type: grid
+        columns: 3
+        square: false
+        cards:
+          - type: tile
+            entity: climate.wohnzimmer  # DEPLOY
+            name: "Soll"
+            icon: mdi:thermometer-chevron-up
+
+          - type: tile
+            entity: sensor.wohnzimmer_temperatur  # DEPLOY
+            name: "Ist"
+            icon: mdi:thermometer
+
+          - type: tile
+            entity: sensor.wohnzimmer_soll_ist_delta  # DEPLOY: from hysteresis_etrv
+            name: "Delta"
+            icon: mdi:thermometer-alert
+            color: >-
+              {% set d = states('sensor.wohnzimmer_soll_ist_delta') | float(0) | abs %}
+              {% if d <= 0.5 %}green
+              {% elif d <= 1.5 %}orange
+              {% else %}red{% endif %}
+
+      # ── Aufheiz- / Abkuehlrate ──
+      - type: grid
+        columns: 3
+        square: false
+        cards:
+          - type: tile
+            entity: sensor.wohnzimmer_aufheizrate  # DEPLOY: from thermal_inertia
+            name: "Aufheizrate"
+            icon: mdi:thermometer-chevron-up
+
+          - type: tile
+            entity: sensor.wohnzimmer_abkuehlrate  # DEPLOY: from thermal_inertia
+            name: "Abkühlrate"
+            icon: mdi:thermometer-chevron-down
+
+          - type: tile
+            entity: sensor.wohnzimmer_vorlaufzeit  # DEPLOY: from thermal_inertia
+            name: "Vorlaufzeit"
+            icon: mdi:clock-start
+
+      # ── 7-Tage Durchschnitte ──
+      - type: grid
+        columns: 2
+        square: false
+        cards:
+          - type: tile
+            entity: sensor.wohnzimmer_aufheizrate_7d  # DEPLOY: from thermal_inertia
+            name: "⌀ Aufheizen 7d"
+            icon: mdi:chart-line
+
+          - type: tile
+            entity: sensor.wohnzimmer_abkuehlrate_7d  # DEPLOY: from thermal_inertia
+            name: "⌀ Abkühlen 7d"
+            icon: mdi:chart-line-variant
+
+      # ── Hysterese ──
+      - type: markdown
+        content: "### Hysterese"
+
+      - type: grid
+        columns: 3
+        square: false
+        cards:
+          - type: tile
+            entity: sensor.wohnzimmer_hysterese_open_7d  # DEPLOY
+            name: "Öffnet bei Δ"
+            icon: mdi:valve-open
+
+          - type: tile
+            entity: sensor.wohnzimmer_hysterese_close_7d  # DEPLOY
+            name: "Schließt bei Δ"
+            icon: mdi:valve-closed
+
+          - type: tile
+            entity: sensor.wohnzimmer_hysterese_breite  # DEPLOY
+            name: "Bandbreite"
+            icon: mdi:arrow-expand-horizontal
+
+      # ── Ventilkennlinie ──
+      - type: markdown
+        content: "### Ventilkennlinie"
+
+      - type: history-graph
+        entities:
+          - entity: sensor.wohnzimmer_aufheizrate  # DEPLOY
+            name: "Heizrate °C/h"
+        hours_to_show: 48
+
+      # Bins als kompakte Anzeige
+      - type: grid
+        columns: 5
+        square: false
+        cards:
+          - type: tile
+            entity: input_number.wohnzimmer_vk_bin_10  # DEPLOY
+            name: "0-10%"
+            icon: mdi:gauge-empty
+          - type: tile
+            entity: input_number.wohnzimmer_vk_bin_30  # DEPLOY
+            name: "20-30%"
+            icon: mdi:gauge-low
+          - type: tile
+            entity: input_number.wohnzimmer_vk_bin_50  # DEPLOY
+            name: "40-50%"
+            icon: mdi:gauge
+          - type: tile
+            entity: input_number.wohnzimmer_vk_bin_70  # DEPLOY
+            name: "60-70%"
+            icon: mdi:gauge
+          - type: tile
+            entity: input_number.wohnzimmer_vk_bin_100  # DEPLOY
+            name: "90-100%"
+            icon: mdi:gauge-full
+
+      # History: Temperaturverlauf + Ventilstellung
+      - type: history-graph
+        entities:
+          - entity: sensor.wohnzimmer_temperatur  # DEPLOY
+            name: "Temperatur"
+          - entity: sensor.wohnzimmer_ventil_bin  # DEPLOY
+            name: "Ventil-Bin"
+        hours_to_show: 24

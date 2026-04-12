@@ -1,0 +1,313 @@
+# ============================================================
+# FSM L3 — Event-Taster Patch
+# Ersetzt den Taster-Block in fsm_l3_pir_template.yaml
+# wenn Tasten als event.* Entities vorliegen (Hue, ZHA, Z-Wave)
+#
+# Hintergrund:
+#   Device-Trigger (homematic/hue domain) → not_from greift nicht
+#   Event-Entities (event.bad_sd_taste_1) → eigene Guard nötig
+#
+# Problem ohne Guard:
+#   Zigbee-Reconnect → event Entity wechselt unavailable→on
+#   → letzter event_type wird erneut verarbeitet
+#   → Phantom-Tastenaktion (ungewolltes Toggle, Szenen-Wechsel)
+#
+# Lösung:
+#   1. Trigger auf event Entity state change (to: "on" nötig? Nein)
+#      → Trigger auf event_type Attribut-Change (platform: event)
+#   2. ODER: Guard in condition: event_type darf nicht leer sein
+#      UND muss sich von letztem bekannten event_type unterscheiden
+#   3. Einfachste robuste Lösung: platform: event mit
+#      event_type: zha_event o.ä. + attribute filter
+#
+# PLATZHALTER:
+#   TASTE_1_ENTITY  → event.XX_raum_taste_1
+#   TASTE_2_ENTITY  → event.XX_raum_taste_2
+#   TASTE_3_ENTITY  → event.XX_raum_taste_3  (optional)
+#   TASTE_4_ENTITY  → event.XX_raum_taste_4  (optional)
+#   EVENT_TYPE_KURZ → "short_release" / "single" / "1002"
+#   EVENT_TYPE_LANG → "long_release" / "long" / "1001"
+#   EVENT_TYPE_REP  → "repeat" / "1001" (für Dimming)
+#
+# TASTER-TYPEN:
+#   Hue Dimmer v1:  event_type: 1002 (kurz), 1001 (lang), 1003 (release)
+#   Hue Dimmer v2:  short_release, long_release, repeat
+#   ZHA:            remote_button_short_press, remote_button_long_press
+#   Z2M:            action: "on", "brightness_move_up" etc.
+# ============================================================
+
+# ============================================================
+# TRIGGER-BLOCK (ersetzt Taster-Triggers in fsm_l3_pir_template)
+# ============================================================
+
+  triggers:
+    # ... (Presence + Timer + Flag-Watchdog + D-07 aus fsm_l3_pir_template) ...
+
+    # --- Event-Taster (Hue Dimmer v2 Beispiel) ---
+    # Guard: event_type MUSS gesetzt sein (nicht leer, nicht unavailable)
+    # → verhindert Phantom-Aktionen bei Zigbee-Reconnect
+
+    - trigger: state
+      entity_id: TASTE_1_ENTITY
+      not_from: [unavailable, unknown]    # AP-03 analog
+      id: taste_1_event
+
+    - trigger: state
+      entity_id: TASTE_2_ENTITY
+      not_from: [unavailable, unknown]
+      id: taste_2_event
+
+    - trigger: state
+      entity_id: TASTE_3_ENTITY
+      not_from: [unavailable, unknown]
+      id: taste_3_event
+
+    - trigger: state
+      entity_id: TASTE_4_ENTITY
+      not_from: [unavailable, unknown]
+      id: taste_4_event
+
+# ============================================================
+# VARIABLES-ERGÄNZUNG (in den variables: Block einfügen)
+# ============================================================
+
+    - variables:
+        # ... (alle anderen variables aus fsm_l3_pir_template) ...
+
+        # Event-Type aus Trigger-Attribut (unknown-safe)
+        # Hue Dimmer v2: trigger.to_state.attributes.event_type
+        # ZHA:           trigger.to_state.state (state = event_type)
+        btn_type: >-
+          {{ trigger.to_state.attributes.event_type
+             | default(trigger.to_state.state)
+             | default('none')
+             | trim }}
+
+        # Taste aus Trigger-ID ableiten
+        btn_id: "{{ trigger.id }}"
+
+        # Guard: ist das ein echter Event?
+        # 'none' = kein Attribut → Reconnect-Phantom → ignorieren
+        btn_valid: "{{ btn_type != 'none' and btn_type != '' }}"
+
+# ============================================================
+# HANDLER-BLOCK (choose: Branches für Event-Taster)
+# ============================================================
+
+    - choose:
+
+      # ================================================================
+      # GUARD: Ungültiger Event → ignorieren (Phantom-Schutz)
+      # Muss VOR allen Taster-Branches stehen
+      # ================================================================
+      - conditions:
+          - condition: template
+            value_template: "{{ btn_id in ['taste_1_event','taste_2_event','taste_3_event','taste_4_event'] and not btn_valid }}"
+        sequence:
+          # Nichts tun — Phantom-Event von Zigbee-Reconnect
+          - action: system_log.write
+            data:
+              message: "FSM XX_RAUM: Phantom-Event ignoriert ({{ btn_id }}, type={{ btn_type }})"
+              level: debug
+
+      # ================================================================
+      # T1 KURZ: Toggle
+      # ================================================================
+      - conditions:
+          - condition: trigger
+            id: taste_1_event
+          - condition: template
+            value_template: "{{ btn_valid and btn_type == 'EVENT_TYPE_KURZ' }}"
+          - condition: state
+            entity_id: LIGHT_ENTITY
+            state: "on"
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+          - action: timer.start
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+            data:
+              duration: "{{ manual_off_sec }}"
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+            data:
+              option: "MANUAL_OFF"
+          - action: light.turn_off
+            target:
+              entity_id: LIGHT_ENTITY
+
+      - conditions:
+          - condition: trigger
+            id: taste_1_event
+          - condition: template
+            value_template: "{{ btn_valid and btn_type == 'EVENT_TYPE_KURZ' }}"
+          - condition: state
+            entity_id: LIGHT_ENTITY
+            state: "off"
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+          - action: timer.start
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+            data:
+              duration: "{{ manual_off_sec }}"
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+            data:
+              option: "MANUAL_ON"
+          - action: scene.turn_on
+            target:
+              entity_id: SZENE_TAG
+
+      # ================================================================
+      # T2 KURZ: +20% Helligkeit (kein FSM-State-Wechsel)
+      # ================================================================
+      - conditions:
+          - condition: trigger
+            id: taste_2_event
+          - condition: template
+            value_template: "{{ btn_valid and btn_type == 'EVENT_TYPE_KURZ' }}"
+          - condition: state
+            entity_id: LIGHT_ENTITY
+            state: "on"
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: LIGHT_ENTITY
+            data:
+              brightness_step_pct: 20
+
+      # T2 LANG/REPEAT: +5% kontinuierlich
+      - conditions:
+          - condition: trigger
+            id: taste_2_event
+          - condition: template
+            value_template: "{{ btn_valid and btn_type in ['EVENT_TYPE_LANG', 'EVENT_TYPE_REP'] }}"
+          - condition: state
+            entity_id: LIGHT_ENTITY
+            state: "on"
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: LIGHT_ENTITY
+            data:
+              brightness_step_pct: 5
+
+      # ================================================================
+      # T3 KURZ: -20% Helligkeit
+      # ================================================================
+      - conditions:
+          - condition: trigger
+            id: taste_3_event
+          - condition: template
+            value_template: "{{ btn_valid and btn_type == 'EVENT_TYPE_KURZ' }}"
+          - condition: state
+            entity_id: LIGHT_ENTITY
+            state: "on"
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: LIGHT_ENTITY
+            data:
+              brightness_step_pct: -20
+
+      # T3 LANG/REPEAT: -5% kontinuierlich
+      - conditions:
+          - condition: trigger
+            id: taste_3_event
+          - condition: template
+            value_template: "{{ btn_valid and btn_type in ['EVENT_TYPE_LANG', 'EVENT_TYPE_REP'] }}"
+          - condition: state
+            entity_id: LIGHT_ENTITY
+            state: "on"
+        sequence:
+          - action: light.turn_on
+            target:
+              entity_id: LIGHT_ENTITY
+            data:
+              brightness_step_pct: -5
+
+      # ================================================================
+      # T4 KURZ: Konzentrieren (immer, aus jedem State)
+      # ================================================================
+      - conditions:
+          - condition: trigger
+            id: taste_4_event
+          - condition: template
+            value_template: "{{ btn_valid and btn_type == 'EVENT_TYPE_KURZ' }}"
+        sequence:
+          - action: input_boolean.turn_on
+            target:
+              entity_id: input_boolean.fsm_XX_RAUM_action_in_progress
+          - action: timer.cancel
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+          - action: timer.start
+            target:
+              entity_id: timer.fsm_XX_RAUM_manual_off
+            data:
+              duration: "{{ manual_off_sec }}"
+          - action: input_select.select_option
+            target:
+              entity_id: input_select.fsm_XX_RAUM_motion_state
+            data:
+              option: "MANUAL_ON"
+          - action: scene.turn_on
+            target:
+              entity_id: SZENE_KONZ
+
+      # ... (Rest aus fsm_l3_pir_template: Presence, Timer, Flag-Watchdog, D-07) ...
+
+# ============================================================
+# EVENT-TYPE REFERENZ (häufige Taster)
+# ============================================================
+#
+# Hue Dimmer v1 (RWL020/021):
+#   Taste 1 kurz:  1002   Taste 1 lang: 1001
+#   Taste 2 kurz:  2002   Taste 2 lang: 2001
+#   Taste 3 kurz:  3002   Taste 3 lang: 3001
+#   Taste 4 kurz:  4002   Taste 4 lang: 4001
+#
+# Hue Dimmer v2 (RWL022):
+#   kurz:  short_release
+#   lang:  long_release
+#   repeat: repeat
+#
+# ZHA Generic Remote:
+#   kurz:  remote_button_short_press
+#   lang:  remote_button_long_press
+#   repeat: remote_button_long_press (wiederholt)
+#
+# Aqara WXKG11LM:
+#   kurz:  single
+#   doppelt: double
+#   lang:  long
+#
+# HmIPW-WRC6 (Homematic Wired):
+#   → Device-Trigger (domain: homematicip_local), NICHT Event-Entity
+#   → fsm_l3_pir_template.yaml Taster-Block verwenden
+#
+# ============================================================
+# DEPLOY-CHECKLISTE
+# ============================================================
+#
+# □ btn_type Ausdruck an Taster-Typ anpassen
+#   (attributes.event_type für Hue v2 / state für ZHA)
+# □ EVENT_TYPE_KURZ / LANG / REP durch echte Werte ersetzen
+# □ Phantom-Guard Log-Level auf warning setzen wenn produktiv
+# □ ha core check → reload
+# □ Test: Zigbee-Adapter kurz deaktivieren → Reconnect →
+#   kein ungewolltes Toggle? → F1 verifiziert
+# ============================================================

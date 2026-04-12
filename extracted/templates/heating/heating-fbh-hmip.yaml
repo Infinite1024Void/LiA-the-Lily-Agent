@@ -1,0 +1,6 @@
+# HmIP FBH comfort scaffold
+# Use together with CLAUDE_HEATING.md and existing heating templates
+packages:
+  lia_hmip_fbh:
+    homeassistant:
+      customize: {}

@@ -1,0 +1,56 @@
+# l0_heating_schedule.yaml
+# L0 — Heizung COMFORT/ECO nach Zeitplan
+# Keine Zustandsverwaltung — reine Zeitsteuerung
+#
+# ANPASSEN:
+#   XX    → Raumkuerzel (03, 05 ...)
+#   RAUM  → Raumname (Schlafzimmer, Wohnzimmer ...)
+#   <climate_entity>  → climate Entity (Thermostat)
+#   temp_comfort      → Komforttemperatur (z.B. 21.0)
+#   temp_eco          → Absenktemperatur (z.B. 17.0)
+#   time_comfort      → Aufheizzeit (z.B. "06:30:00")
+#   time_eco          → Absenkzeit (z.B. "22:00:00")
+#
+# Typische Thermostate:
+#   tado TRV, Aqara E1 TRV, SONOFF TRVZB, Fritz DECT 301/302,
+#   HmIP-eTRV-2, Eurotronic Spirit, Bosch SHC TRV,
+#   Generic Thermostat (Shelly+ext. Sensor)
+#
+# Fuer Multi-Slot (morgens+abends Comfort):
+#   COMFORT-Automation duplizieren mit zweitem time-Trigger
+# Fuer Fenster-Erkennung: mit l0_window_heating_control.yaml kombinieren
+# smarthomelily | GNU GPL v3
+
+# --- COMFORT (Aufheizen) ---
+- id: "l0_XX_RAUM_heating_comfort"
+  alias: "XX RAUM Heizung COMFORT"
+  description: "L0 Split AN — Komforttemperatur nach Zeitplan"
+  mode: single
+  triggers:
+    - trigger: time
+      at: "time_comfort"
+  conditions: []
+  actions:
+    - action: climate.set_temperature
+      target:
+        entity_id: <climate_entity>
+      data:
+        temperature: temp_comfort
+        hvac_mode: heat
+
+# --- ECO (Absenken) ---
+- id: "l0_XX_RAUM_heating_eco"
+  alias: "XX RAUM Heizung ECO"
+  description: "L0 Split AUS — Absenktemperatur nach Zeitplan"
+  mode: single
+  triggers:
+    - trigger: time
+      at: "time_eco"
+  conditions: []
+  actions:
+    - action: climate.set_temperature
+      target:
+        entity_id: <climate_entity>
+      data:
+        temperature: temp_eco
+        hvac_mode: heat

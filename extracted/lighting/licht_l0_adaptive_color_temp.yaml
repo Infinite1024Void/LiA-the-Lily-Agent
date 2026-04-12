@@ -1,0 +1,181 @@
+# INFO: LIA Muster — Adaptive Farbtemperatur (Circadian Lighting)
+# INFO: Domain: licht
+# INFO: Level: L0 (stateless)
+# INFO: Community-Equivalent: adaptive_lighting HACS (45k+ Downloads)
+# INFO: Pattern: Tageszeit → Farbtemperatur + Helligkeit automatisch anpassen
+# INFO: Prerequisite: light entity mit color_temp_kelvin Support
+#
+# Replaces the HACS integration "adaptive_lighting" natively.
+# Calculates color temperature and brightness based on time of day:
+#   Morning: cool white (5500K), 100% — wake up
+#   Noon: neutral (4500K), 100% — productive
+#   Evening: warm white (2700K), 60% — relax
+#   Night: very warm (2200K), 20% — prepare for sleep
+# Ersetzt die HACS-Integration "adaptive_lighting" nativ.
+# Berechnet Farbtemperatur und Helligkeit basierend auf Tageszeit:
+#   Morgens: kaltweiss (5500K), 100% — aufwachen
+#   Mittags: neutral (4500K), 100% — produktiv
+#   Abends: warmweiss (2700K), 60% — entspannen
+#   Nachts: sehr warm (2200K), 20% — schlafen vorbereiten
+#
+# OPTIONAL: Nutzt sun.sun fuer praezisere Uebergaenge
+# OPTIONAL: HACS adaptive_lighting hat sleep_mode + transition — beides hier nativ
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_boolean:
+  lia_XX_RAUM_adaptive_lighting:  # DEPLOY: lia_XX_RAUM_adaptive_lighting
+    name: "XX_RAUM Adaptive Beleuchtung"  # DEPLOY: room name
+    icon: mdi:theme-light-dark
+
+  lia_XX_RAUM_sleep_mode:  # DEPLOY: lia_XX_RAUM_sleep_mode
+    name: "XX_RAUM Schlafmodus"  # DEPLOY: room name
+    icon: mdi:sleep
+
+# ── Template Sensors ─────────────────────────────────────────────────
+# ── Template-Sensoren ────────────────────────────────────────────────
+template:
+  - sensor:
+      - name: "XX_RAUM Adaptive Color Temp"  # DEPLOY: room name
+        unique_id: lia_XX_RAUM_adaptive_color_temp  # DEPLOY
+        unit_of_measurement: "K"
+        state: >-
+          {% if is_state('input_boolean.lia_XX_RAUM_sleep_mode', 'on') %}
+            2200
+          {% else %}
+            {% set hour = now().hour + now().minute / 60 %}
+            {% if hour < 6 %}2200
+            {% elif hour < 9 %}
+              {# Morgen: 2200K → 5500K (linear) #}
+              {{ (2200 + (hour - 6) / 3 * 3300) | round(0) }}
+            {% elif hour < 12 %}5500
+            {% elif hour < 17 %}
+              {# Nachmittag: langsam waermer #}
+              {{ (5500 - (hour - 12) / 5 * 1000) | round(0) }}
+            {% elif hour < 21 %}
+              {# Abend: 4500K → 2700K #}
+              {{ (4500 - (hour - 17) / 4 * 1800) | round(0) }}
+            {% else %}2700{% endif %}
+          {% endif %}
+          {# DEPLOY: Zeitfenster anpassen an Lebensstil #}
+
+      - name: "XX_RAUM Adaptive Brightness"  # DEPLOY: room name
+        unique_id: lia_XX_RAUM_adaptive_brightness  # DEPLOY
+        unit_of_measurement: "%"
+        state: >-
+          {% if is_state('input_boolean.lia_XX_RAUM_sleep_mode', 'on') %}
+            10
+          {% else %}
+            {% set hour = now().hour + now().minute / 60 %}
+            {% if hour < 6 %}20
+            {% elif hour < 8 %}{{ (20 + (hour - 6) / 2 * 80) | round(0) }}
+            {% elif hour < 18 %}100
+            {% elif hour < 22 %}{{ (100 - (hour - 18) / 4 * 50) | round(0) }}
+            {% else %}40{% endif %}
+          {% endif %}
+          {# DEPLOY: Helligkeitskurve anpassen #}
+
+# ── Automations ──────────────────────────────────────────────────────
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  # ═══════ Periodic adjustment (every 5 minutes) ═══════
+  # ═══════ Periodische Anpassung (alle 5 Minuten) ═══════
+  - id: lia_XX_RAUM_adaptive_lighting_update  # DEPLOY
+    alias: "XX_RAUM — Adaptive Beleuchtung Update"  # DEPLOY: room name
+    description: "Farbtemperatur + Helligkeit periodisch anpassen"
+    mode: single
+    triggers:
+      - trigger: time_pattern
+        minutes: "/5"  # DEPLOY: update interval (every 5 min)
+    conditions:
+      # Only when feature is active
+      # Nur wenn Feature aktiv
+      - condition: state
+        entity_id: input_boolean.lia_XX_RAUM_adaptive_lighting  # DEPLOY
+        state: "on"
+      # Only when light is on
+      # Nur wenn Licht an
+      - condition: state
+        entity_id: light.XX_RAUM  # DEPLOY: light entity
+        state: "on"
+      # Not in override mode (if present)
+      # Nicht im Override-Modus (wenn vorhanden)
+      # - condition: state
+      #   entity_id: input_boolean.lia_XX_RAUM_manual_override
+      #   state: "off"
+    actions:
+      - action: light.turn_on
+        target:
+          entity_id: light.XX_RAUM  # DEPLOY: light entity
+        data:
+          color_temp_kelvin: "{{ states('sensor.lia_XX_RAUM_adaptive_color_temp') | int(4000) }}"
+          brightness_pct: "{{ states('sensor.lia_XX_RAUM_adaptive_brightness') | int(100) }}"
+          transition: 30  # DEPLOY: smooth transition (30s)
+
+  # ═══════ On light turn-on: Apply immediately ═══════
+  # ═══════ Bei Licht-Einschalten: Sofort anpassen ═══════
+  - id: lia_XX_RAUM_adaptive_lighting_on  # DEPLOY
+    alias: "XX_RAUM — Adaptive Beleuchtung bei Einschalten"  # DEPLOY: room name
+    description: "Beim Einschalten sofort korrekte Farbtemperatur setzen"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: light.XX_RAUM  # DEPLOY: light entity
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_XX_RAUM_adaptive_lighting  # DEPLOY
+        state: "on"
+    actions:
+      - delay:
+          seconds: 1  # 1s wait for light to initialize / 1s warten bis Licht initialisiert
+      - action: light.turn_on
+        target:
+          entity_id: light.XX_RAUM  # DEPLOY: light entity
+        data:
+          color_temp_kelvin: "{{ states('sensor.lia_XX_RAUM_adaptive_color_temp') | int(4000) }}"
+          brightness_pct: "{{ states('sensor.lia_XX_RAUM_adaptive_brightness') | int(100) }}"
+          transition: 2  # Fast transition on turn-on / Schneller Uebergang beim Einschalten
+
+  # ═══════ Sleep mode toggle → apply immediately ═══════
+  # ═══════ Sleep-Mode Toggle → sofort anpassen ═══════
+  - id: lia_XX_RAUM_adaptive_sleep_mode  # DEPLOY
+    alias: "XX_RAUM — Sleep-Modus Licht"  # DEPLOY: room name
+    description: "Bei Sleep-Mode-Wechsel sofort Licht anpassen"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.lia_XX_RAUM_sleep_mode  # DEPLOY
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      - condition: state
+        entity_id: light.XX_RAUM  # DEPLOY: light entity
+        state: "on"
+      - condition: state
+        entity_id: input_boolean.lia_XX_RAUM_adaptive_lighting  # DEPLOY
+        state: "on"
+    actions:
+      - action: light.turn_on
+        target:
+          entity_id: light.XX_RAUM  # DEPLOY
+        data:
+          color_temp_kelvin: "{{ states('sensor.lia_XX_RAUM_adaptive_color_temp') | int(4000) }}"
+          brightness_pct: "{{ states('sensor.lia_XX_RAUM_adaptive_brightness') | int(100) }}"
+          transition: 5  # DEPLOY: transition speed for sleep mode
+
+# OPTIONAL: HACS adaptive_lighting compatibility
+# If adaptive_lighting (HACS) is installed:
+#   - Disable this pattern (input_boolean.lia_XX_RAUM_adaptive_lighting → off)
+#   - HACS integration takes over
+#   - HACS advantage: per-light configuration, sleep brightness per person
+#   - LIA advantage: no HACS dependency, full control, DEPLOY-customizable
+# OPTIONAL: HACS adaptive_lighting Kompatibilitaet
+# Wenn adaptive_lighting (HACS) installiert ist:
+#   - Dieses Muster deaktivieren (input_boolean.lia_XX_RAUM_adaptive_lighting → off)
+#   - HACS-Integration uebernimmt
+#   - Vorteil HACS: per-light configuration, sleep brightness per person
+#   - Vorteil LIA: keine HACS-Dependency, volle Kontrolle, DEPLOY-anpassbar

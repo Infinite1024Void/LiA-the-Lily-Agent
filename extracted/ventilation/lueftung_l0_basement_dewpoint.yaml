@@ -1,0 +1,179 @@
+# OPTIONAL: If thermal_comfort (HACS) is installed, the template sensors for
+# dew point and absolute humidity can be replaced by thermal_comfort sensors:
+# OPTIONAL: Wenn thermal_comfort (HACS) installiert ist, können die
+# Template-Sensoren für Taupunkt und Absolute Feuchte durch die
+# thermal_comfort Sensoren ersetzt werden:
+#   sensor.keller_dew_point (statt eigener Berechnung)
+#   sensor.keller_absolute_humidity (statt eigener Berechnung)
+# Advantage HACS: Fewer template sensors, automatic per device
+# Vorteil HACS: Weniger Template-Sensoren, automatisch pro Gerät
+# Advantage native: No HACS dependency, full control
+# Vorteil Nativ: Keine HACS-Dependency, volle Kontrolle
+#
+# INFO: LIA Muster — Kellerlueftung nach Taupunkt (physikalisch korrekt)
+# INFO: Domain: lueftung
+# INFO: Level: L0
+# INFO: Community-Equivalent: GSW Smart Ventilation Suite + FHEM Taupunkt-Scripts
+# INFO: Pattern: AH_innen > AH_aussen + Hysterese → Luefter AN
+# INFO: Prerequisite: helper_template_absolute_humidity.yaml (innen + aussen)
+#
+# Entscheidungslogik (physikalisch korrekt):
+#   Lueften sinnvoll WENN:
+#     AH_aussen < AH_innen - Hysterese (trockene Luft kommt rein)
+#     UND T_aussen > 3°C (kein Frost)
+#     UND T_aussen < T_innen (keine warme feuchte Luft in kuehlen Keller)
+#
+#   NICHT lueften WENN:
+#     AH_aussen >= AH_innen (man holt feuchte Luft rein)
+#     ODER T_aussen > T_innen (Sommerfall: warme Luft kondensiert an Kellerwand)
+#     ODER Nachtruhe aktiv
+#
+# No HACS dependency. No thermal_comfort integration needed.
+# Keine HACS-Dependency. Keine thermal_comfort Integration noetig.
+# Absolute humidity sensors from helper_template_absolute_humidity.yaml.
+# Absolute-Feuchte-Sensoren aus helper_template_absolute_humidity.yaml.
+
+# ── Helper: Lueftungsempfehlung Binary Sensor ────────────────────────
+template:
+  - binary_sensor:
+      - name: "Keller Lueftung sinnvoll"  # DEPLOY: room name
+        unique_id: lia_keller_ventilation_useful  # DEPLOY: unique_id
+        device_class: opening
+        icon: mdi:window-open-variant
+        state: >-
+          {% set ah_innen = states('sensor.keller_absolute_feuchte') | float(none) %}
+          {% set ah_aussen = states('sensor.aussen_absolute_feuchte') | float(none) %}
+          {% set t_innen = states('sensor.keller_temperatur') | float(none) %}
+          {% set t_aussen = states('sensor.aussen_temperatur') | float(none) %}
+          {# DEPLOY: match actual sensor entities #}
+          {% set hysterese = 1.0 %}
+          {# DEPLOY: hysteresis in g/m³ (1.0 = konservativ, 0.5 = aggressiver) #}
+          {% set min_temp = 3.0 %}
+          {# INFO: Mindest-Aussentemperatur (Frostschutz) #}
+          {% if ah_innen is none or ah_aussen is none or t_innen is none or t_aussen is none %}
+            false
+          {% elif t_aussen < min_temp %}
+            false
+          {% elif t_aussen > t_innen %}
+            false
+          {% else %}
+            {{ ah_aussen < (ah_innen - hysterese) }}
+          {% endif %}
+        availability: >-
+          {{ states('sensor.keller_absolute_feuchte') not in ['unavailable', 'unknown']
+             and states('sensor.aussen_absolute_feuchte') not in ['unavailable', 'unknown'] }}
+
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  - id: lia_keller_lueftung_an  # DEPLOY: lia_XX_RAUM_lueftung_an
+    alias: "Keller — Lueftung AN"  # DEPLOY: room name
+    description: "Luefter einschalten wenn Taupunkt-Vergleich positiv"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.keller_lueftung_sinnvoll  # DEPLOY: match helper
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      # Quiet hours: not between 22:00 and 06:00
+      # Nachtruhe: nicht zwischen 22:00 und 06:00
+      # DEPLOY: Zeiten anpassen oder Block entfernen
+      - condition: time
+        after: "06:00:00"
+        before: "22:00:00"
+    actions:
+      - action: switch.turn_on
+        target:
+          entity_id: switch.keller_luefter  # DEPLOY: fan/switch entity
+      # OPTIONAL: Notification
+      # - action: notify.mobile_app
+      #   data:
+      #     message: "Keller: Lueftung gestartet (AH innen > aussen)"
+
+  - id: lia_keller_lueftung_aus  # DEPLOY: lia_XX_RAUM_lueftung_aus
+    alias: "Keller — Lueftung AUS"  # DEPLOY: room name
+    description: "Luefter ausschalten wenn Bedingung nicht mehr erfuellt"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.keller_lueftung_sinnvoll  # DEPLOY: match helper
+        to: "off"
+        not_from:
+          - unavailable
+          - unknown
+      # Safety shutdown: quiet hours
+      # Sicherheits-Abschaltung: Nachtruhe
+      - trigger: time
+        at: "22:00:00"  # DEPLOY: Nachtruhe-Beginn
+    conditions:
+      - condition: state
+        entity_id: switch.keller_luefter  # DEPLOY: fan entity
+        state: "on"
+    actions:
+      - action: switch.turn_off
+        target:
+          entity_id: switch.keller_luefter  # DEPLOY: fan entity
+
+  - id: lia_keller_lueftung_max_runtime  # DEPLOY: lia_XX_RAUM_lueftung_max
+    alias: "Keller — Lueftung Max-Laufzeit"  # DEPLOY: room name
+    description: "Sicherheitsabschaltung nach 2h Dauerbetrieb (restart-safe)"
+    mode: single
+    triggers:
+      # Primaer: for: am Trigger (funktioniert im Normalbetrieb)
+      - trigger: state
+        entity_id: switch.keller_luefter  # DEPLOY: fan entity
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+        for:
+          hours: 2  # DEPLOY: max runtime (2h = konservativ)
+        id: max_runtime
+      # Restart-Safety: HA-Start prueft ob Luefter schon zu lange laeuft
+      - trigger: event
+        event_type: homeassistant_started
+        id: ha_restart
+    conditions: []
+    actions:
+      - choose:
+          # ── Normal max runtime trigger ────────────
+          # ── Normaler Max-Runtime Trigger ────────────
+          - conditions:
+              - condition: trigger
+                id: max_runtime
+            sequence:
+              - action: switch.turn_off
+                target:
+                  entity_id: switch.keller_luefter  # DEPLOY: fan entity
+              - action: persistent_notification.create
+                data:
+                  title: "Keller Lueftung"
+                  message: "Automatische Abschaltung nach 2h Dauerbetrieb"
+                  notification_id: lia_keller_lueftung_max
+          # ── HA-Restart: Pruefen ob Luefter schon > 2h laeuft ──
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+              - condition: state
+                entity_id: switch.keller_luefter
+                state: "on"
+              - condition: template
+                value_template: >-
+                  {% set fan = states.switch.keller_luefter %}
+                  {% if fan and fan.last_changed %}
+                    {{ (as_timestamp(now()) - as_timestamp(fan.last_changed)) > 7200 }}
+                  {% else %}
+                    false
+                  {% endif %}
+                  {# DEPLOY: match fan entity, 7200 = 2h in Sekunden #}
+            sequence:
+              - action: switch.turn_off
+                target:
+                  entity_id: switch.keller_luefter  # DEPLOY
+              - action: persistent_notification.create
+                data:
+                  title: "Keller Lueftung"
+                  message: "Sicherheitsabschaltung nach HA-Restart (Luefter lief > 2h)"
+                  notification_id: lia_keller_lueftung_max

@@ -1,0 +1,326 @@
+# INFO: LIA Muster — FBH Vorlaufzeit-FSM (prädiktiv, selbstlernend)
+# INFO: Domain: heizung
+# INFO: Level: L1 (input_select State Machine)
+# INFO: States: IDLE → PREHEATING → AT_TARGET → HOLDING → SETBACK
+# INFO: Pattern: Berechnet Vorlaufzeit aus Aufheizrate × Außentemp, startet vor Schedule
+# INFO: Self-Learning: Exponentiell gleitender Mittelwert (0.8 * alt + 0.2 * neu)
+# INFO: Prerequisite: climate, schedule, sensor.temperature (innen + aussen)
+#
+# Core logic:
+# Kernlogik:
+#   Heat-up duration = (target temp - actual) / heat-up rate per hour
+#   Aufheizdauer = (Zieltemp - Ist) / Aufheizrate_pro_Stunde
+#   Heat-up rate decreases at lower outdoor temp → lead time increases
+#   Aufheizrate sinkt bei niedrigerer Außentemp → Vorlauf wird laenger
+#   After successful cycle: rate = 0.8 * old_rate + 0.2 * measured_rate
+#   Nach erfolgreichem Zyklus: rate = 0.8 * rate_alt + 0.2 * rate_gemessen
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_select:
+  lia_05_bad_fbh_predictive_state:  # DEPLOY: lia_XX_RAUM_fbh_predictive_state
+    name: "Bad FBH Prädiktiv Status"  # DEPLOY: room name
+    options:
+      - idle
+      - preheating
+      - at_target
+      - holding
+      - setback
+    # No initial: — AP-10
+    # Kein initial: — AP-10
+
+input_number:
+  lia_05_bad_fbh_thermal_inertia:  # DEPLOY: lia_XX_RAUM_fbh_thermal_inertia
+    name: "Bad FBH Aufheizrate (°C/h)"  # DEPLOY: room name
+    min: 0.1
+    max: 3.0
+    step: 0.05
+    # No initial: — AP-10. Set start value via UI (0.5 = typical UFH)
+    # Kein initial: — AP-10. Startwert via UI setzen (0.5 = typisch FBH)
+    unit_of_measurement: "°C/h"
+
+  lia_05_bad_fbh_target_temp:  # DEPLOY: lia_XX_RAUM_fbh_target_temp
+    name: "Bad FBH Zieltemperatur"  # DEPLOY: room name
+    min: 15
+    max: 28
+    step: 0.5
+    # No initial: — AP-10
+    # Kein initial: — AP-10
+    unit_of_measurement: "°C"
+
+  lia_05_bad_fbh_setback_temp:  # DEPLOY: lia_XX_RAUM_fbh_setback_temp
+    name: "Bad FBH Absenktemperatur"  # DEPLOY: room name
+    min: 10
+    max: 20
+    step: 0.5
+    # No initial: — AP-10
+    # Kein initial: — AP-10
+    unit_of_measurement: "°C"
+
+  lia_05_bad_fbh_preheat_start:  # DEPLOY: lia_XX_RAUM_fbh_preheat_start
+    name: "Bad FBH Aufheiz-Startzeit (min vor Schedule)"  # DEPLOY
+    min: 0
+    max: 240
+    step: 5
+    # No initial: — AP-10. Calculated, not set manually.
+    # Kein initial: — AP-10. Berechnet, nicht manuell gesetzt.
+    unit_of_measurement: "min"
+
+input_datetime:
+  lia_05_bad_fbh_preheat_began:  # DEPLOY: lia_XX_RAUM_fbh_preheat_began
+    name: "Bad FBH Aufheiz-Beginn (Zeitstempel)"
+    has_date: true
+    has_time: true
+
+timer:
+  lia_fbh_predictive_startup:
+    duration: "00:00:30"  # DEPLOY: startup delay for entity init
+    restore: false
+  lia_05_bad_fbh_check_timer:  # DEPLOY: lia_XX_RAUM_fbh_check_timer
+    name: "Bad FBH Check-Timer"
+    duration: "00:10:00"  # INFO: periodischer Check alle 10 Minuten
+    restore: true
+
+# ── Template sensor: Calculated lead time ────────────────────────────
+# ── Template-Sensor: Berechnete Vorlaufzeit ──────────────────────────
+template:
+  - sensor:
+      - name: "Bad FBH Vorlaufzeit"  # DEPLOY: room name
+        unique_id: lia_05_bad_fbh_preheat_minutes  # DEPLOY
+        unit_of_measurement: "min"
+        state: >-
+          {% set target = states('input_number.lia_05_bad_fbh_target_temp') | float(21) %}
+          {% set current_temp = states('sensor.bad_temperatur') | float(18) %}
+          {% set rate = states('input_number.lia_05_bad_fbh_thermal_inertia') | float(0.5) %}
+          {% set outdoor = states('sensor.aussen_temperatur') | float(5) %}
+          {# DEPLOY: sensor entities #}
+          {# Outdoor-Korrektur: Rate sinkt bei Kaelte (linear, Faktor 0.7 bei -10°C) #}
+          {% set outdoor_factor = [0.4, (1.0 - (10 - outdoor) * 0.03)] | max %}
+          {% set effective_rate = rate * outdoor_factor %}
+          {% set delta = target - current_temp %}
+          {% if delta <= 0 or effective_rate <= 0 %}0
+          {% else %}{{ ((delta / effective_rate) * 60) | round(0) }}{% endif %}
+
+# ── Automation: UFH Predictive FSM ───────────────────────────────────
+# ── Automation: FBH Prädiktiv-FSM ───────────────────────────────────
+automation:
+  - id: lia_05_bad_fbh_predictive_fsm  # DEPLOY: lia_XX_RAUM_fbh_predictive_fsm
+    alias: "05 Bad — FBH Prädiktiv FSM"  # DEPLOY: room name
+    description: "FBH mit vorausschauender Aufheizung und Self-Learning"
+    mode: queued
+    max: 10
+    triggers:
+      # Schedule changes → check demand
+      # Schedule wechselt → Bedarf pruefen
+      - trigger: state
+        entity_id: schedule.heizung_bad  # DEPLOY: heating schedule
+        id: schedule_change
+        not_from: [unavailable, unknown]
+      # Periodic check (heat-up progress)
+      # Periodischer Check (Aufheiz-Fortschritt)
+      - trigger: state
+        entity_id: timer.lia_05_bad_fbh_check_timer  # DEPLOY
+        from: active
+        to: idle
+        id: periodic_check
+      # Target temperature reached
+      # Zieltemperatur erreicht
+      - trigger: numeric_state
+        entity_id: sensor.bad_temperatur  # DEPLOY: indoor temp sensor
+        above: input_number.lia_05_bad_fbh_target_temp
+        id: target_reached
+      # HA-Restart
+      - trigger: event
+        event_type: homeassistant_started
+        id: ha_restart
+    conditions: []
+    actions:
+      - variables:
+          current_state: "{{ states('input_select.lia_05_bad_fbh_predictive_state') }}"
+          schedule_on: "{{ is_state('schedule.heizung_bad', 'on') }}"
+          current_temp: "{{ states('sensor.bad_temperatur') | float(18) }}"
+          target_temp: "{{ states('input_number.lia_05_bad_fbh_target_temp') | float(21) }}"
+          setback_temp: "{{ states('input_number.lia_05_bad_fbh_setback_temp') | float(17) }}"
+          rate: "{{ states('input_number.lia_05_bad_fbh_thermal_inertia') | float(0.5) }}"
+          preheat_minutes: "{{ states('sensor.bad_fbh_vorlaufzeit') | float(0) }}"
+          # DEPLOY: match template sensor name from line 74
+          # DEPLOY: all entity references above
+      - choose:
+          # ═══════ IDLE → PREHEATING: Schedule coming soon ═══════
+          # ═══════ IDLE → PREHEATING: Schedule kommt bald ═══════
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ current_state in ['idle', 'setback']
+                     and schedule_on
+                     and current_temp < (target_temp | float - 0.5) }}
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_fbh_predictive_state  # DEPLOY
+                data:
+                  option: preheating
+              - action: input_datetime.set_datetime
+                target:
+                  entity_id: input_datetime.lia_05_bad_fbh_preheat_began  # DEPLOY
+                data:
+                  datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung  # DEPLOY: climate entity
+                data:
+                  temperature: "{{ target_temp }}"
+              # Start periodic check
+              # Periodischen Check starten
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_05_bad_fbh_check_timer  # DEPLOY
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_05_bad_fbh_check_timer  # DEPLOY
+
+          # ═══════ PREHEATING → AT_TARGET: Target reached ═══════
+          # ═══════ PREHEATING → AT_TARGET: Ziel erreicht ═══════
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ current_state == 'preheating'
+                     and current_temp >= (target_temp | float - 0.3) }}
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_fbh_predictive_state
+                data:
+                  option: at_target
+              # Self-learning: Update heat-up rate
+              # Self-Learning: Aufheizrate aktualisieren
+              - variables:
+                  preheat_start: "{{ states('input_datetime.lia_05_bad_fbh_preheat_began') }}"
+                  elapsed_hours: >-
+                    {% set start = as_timestamp(states('input_datetime.lia_05_bad_fbh_preheat_began')) %}
+                    {% set elapsed = (as_timestamp(now()) - start) / 3600 %}
+                    {{ [elapsed, 0.1] | max }}
+                  delta_achieved: "{{ current_temp - states('input_number.lia_05_bad_fbh_setback_temp') | float(17) }}"
+                  measured_rate: "{{ (delta_achieved | float) / (elapsed_hours | float) }}"
+                  # Exponentially weighted moving average: 0.8 * old + 0.2 * new
+                  # Exponentiell gleitender Mittelwert: 0.8 * alt + 0.2 * neu
+                  new_rate: "{{ (0.8 * (rate | float) + 0.2 * (measured_rate | float)) | round(2) }}"
+              - condition: template
+                value_template: "{{ (measured_rate | float) > 0.05 and (measured_rate | float) < 5.0 }}"
+                # INFO: Plausibility check — only accept reasonable values
+                # INFO: Plausibilitaetscheck — nur sinnvolle Werte uebernehmen
+              - action: input_number.set_value
+                target:
+                  entity_id: input_number.lia_05_bad_fbh_thermal_inertia  # DEPLOY
+                data:
+                  value: "{{ [[new_rate | float, 0.1] | max, 3.0] | min }}"
+              # Stop timer
+              # Timer stoppen
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_05_bad_fbh_check_timer
+
+          # ═══════ AT_TARGET → HOLDING: Schedule continues ═══════
+          # ═══════ AT_TARGET → HOLDING: Schedule laeuft weiter ═══════
+          - conditions:
+              - condition: template
+                value_template: "{{ current_state == 'at_target' and schedule_on }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_fbh_predictive_state
+                data:
+                  option: holding
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung  # DEPLOY
+                data:
+                  temperature: "{{ target_temp }}"
+
+          # ═══════ → SETBACK: Schedule off ═══════
+          # ═══════ → SETBACK: Schedule aus ═══════
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ current_state in ['at_target', 'holding', 'preheating']
+                     and not schedule_on }}
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_05_bad_fbh_check_timer
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_05_bad_fbh_predictive_state
+                data:
+                  option: setback
+              - action: climate.set_temperature
+                target:
+                  entity_id: climate.bad_heizung  # DEPLOY
+                data:
+                  temperature: "{{ setback_temp }}"
+
+          # ═══════ PERIODIC CHECK: Restart timer during preheating ═══════
+          # ═══════ PERIODIC CHECK: Timer neu starten waehrend Preheating ═══════
+          - conditions:
+              - condition: trigger
+                id: periodic_check
+              - condition: template
+                value_template: "{{ current_state == 'preheating' }}"
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_05_bad_fbh_check_timer
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_05_bad_fbh_check_timer
+              # Write lead time to helper (for dashboard)
+              # Vorlaufzeit in Helper schreiben (fuer Dashboard)
+              - action: input_number.set_value
+                target:
+                  entity_id: input_number.lia_05_bad_fbh_preheat_start  # DEPLOY
+                data:
+                  value: "{{ preheat_minutes }}"
+
+          # ═══════ HA-RESTART RECONCILIATION ═══════
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_fbh_predictive_startup
+              - wait_for_trigger:
+                  - trigger: state
+                    entity_id: timer.lia_fbh_predictive_startup
+                    from: active
+                    to: idle
+                timeout: "00:01:00"
+                continue_on_timeout: true
+              - choose:
+                  - conditions:
+                      - condition: state
+                        entity_id: schedule.heizung_bad  # DEPLOY
+                        state: "on"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_05_bad_fbh_predictive_state
+                        data:
+                          option: >-
+                            {% if current_temp >= (target_temp | float - 0.5) %}holding
+                            {% else %}preheating{% endif %}
+                      - action: climate.set_temperature
+                        target:
+                          entity_id: climate.bad_heizung  # DEPLOY
+                        data:
+                          temperature: "{{ target_temp }}"
+                default:
+                  - action: input_select.select_option
+                    target:
+                      entity_id: input_select.lia_05_bad_fbh_predictive_state
+                    data:
+                      option: setback
+                  - action: climate.set_temperature
+                    target:
+                      entity_id: climate.bad_heizung  # DEPLOY
+                    data:
+                      temperature: "{{ setback_temp }}"

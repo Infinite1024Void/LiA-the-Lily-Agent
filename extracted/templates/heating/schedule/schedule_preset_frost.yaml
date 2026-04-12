@@ -1,0 +1,40 @@
+# templates/heating/schedule/schedule_preset_frost.yaml
+# lily-agent · HmIP Schedule Preset: Frost
+#
+# Profil:   Frostschutz — Ferienwohnung / dauerhaft unbewohnter Raum
+# Basis:    8°C (Frostschutz, kein Komfortbetrieb)
+# Keine aktiven Perioden — 8°C ganztägig, alle 7 Tage
+#
+# ⚠️  Nicht für bewohnte Räume geeignet.
+# ⚠️  Vor Nutzung auf comfort/eco wechseln (lia hmip heating set-profile / apply).
+#
+# Verwendung:
+#   lia hmip heating apply climate.ENTITY --file schedule_preset_frost.yaml
+
+MONDAY:
+  base_temperature: 8.0
+  periods: []
+
+TUESDAY:
+  base_temperature: 8.0
+  periods: []
+
+WEDNESDAY:
+  base_temperature: 8.0
+  periods: []
+
+THURSDAY:
+  base_temperature: 8.0
+  periods: []
+
+FRIDAY:
+  base_temperature: 8.0
+  periods: []
+
+SATURDAY:
+  base_temperature: 8.0
+  periods: []
+
+SUNDAY:
+  base_temperature: 8.0
+  periods: []

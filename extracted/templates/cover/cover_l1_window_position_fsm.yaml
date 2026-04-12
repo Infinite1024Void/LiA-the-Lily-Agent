@@ -1,0 +1,201 @@
+# templates/cover/cover_l1_window_position_fsm.yaml
+# lily-agent · Cover L1: Fenster-Position FSM
+#
+# Pattern: Rollladensteuerung mit input_select-Zustandsmaschine
+# Quelle: Produktiv-Einsatz Gerti / Homematic Forum — generalisiert
+#
+# Merkmale:
+#   - input_select als FSM-Zustand: offen / geschlossen / Sonnenschutz / Hitzeschutz / fertig
+#   - Positionsspeicher (input_number) mit Sentinel 101 = "war auf 100% offen"
+#   - Fensterkontakt: Öffnen → Cover auf 100%; Schließen → gespeicherte Position
+#   - "fertig"-Quittierung nach jeder Positionsänderung verhindert Re-Trigger
+#   - Sonnenschutz / Hitzeschutz: Position aus input_number (systemweit konfigurierbar)
+#
+# Platzhalter:
+#   RAUM        = wohnzimmer
+#   COVER       = cover.wohnzimmer_rolllade
+#   FENSTER     = binary_sensor.wohnzimmer_fenster
+#
+# Benötigte Helper (einmalig anlegen):
+#   input_select.rolllade_RAUM_position    (offen|geschlossen|Sonnenschutz|Hitzeschutz|fertig)
+#   input_number.rolllade_RAUM_speicher    (min: 0, max: 101)
+#   input_number.rollladenposition_sonnenschutz   (systemweit, z.B. 35)
+#   input_number.rollladenposition_hitzeschutz    (systemweit, z.B. 15)
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 1. HELPER
+# ──────────────────────────────────────────────────────────────────────────────
+
+input_select:
+  rolllade_RAUM_position:
+    name: "Rolllade RAUM Position"
+    icon: mdi:window-shutter
+    options:
+      - offen
+      - geschlossen
+      - Sonnenschutz
+      - Hitzeschutz
+      - fertig  # Quittierungszustand — nur intern gesetzt
+
+input_number:
+  rolllade_RAUM_speicher:
+    name: "Rolllade RAUM Positionsspeicher"
+    icon: mdi:content-save
+    min: 0
+    max: 101  # Sentinel: 101 = "war 100% offen" (kein echter Rückgabewert nötig)
+    step: 1
+
+# Systemweite Schutzpositionen (einmalig, nicht pro Raum):
+# input_number.rollladenposition_sonnenschutz: min 0, max 100, default 35
+# input_number.rollladenposition_hitzeschutz:  min 0, max 100, default 15
+
+# ──────────────────────────────────────────────────────────────────────────────
+# 2. AUTOMATIONS (in automations.yaml einzutragen)
+# ──────────────────────────────────────────────────────────────────────────────
+
+# --- Automation A: Position-Select → Cover steuern + "fertig" quittieren ---
+#
+# - alias: "Rolllade RAUM — Positionssteuerung"
+#   id: cover_RAUM_position_fsm
+#   description: "L1 Cover FSM — input_select → Cover-Position (lily-agent)"
+#   mode: single
+#   trigger:
+#     - id: pos_change
+#       trigger: state
+#       entity_id: input_select.rolllade_RAUM_position
+#       from:
+#         - offen
+#         - geschlossen
+#         - Sonnenschutz
+#         - Hitzeschutz
+#         - fertig
+#       to:
+#         - offen
+#         - geschlossen
+#         - Sonnenschutz
+#         - Hitzeschutz
+#       not_from:
+#         - unavailable
+#         - unknown
+#     - id: fenster_zu
+#       trigger: state
+#       entity_id: FENSTER
+#       from: "on"
+#       to: "off"
+#       not_from:
+#         - unavailable
+#         - unknown
+#   variables:
+#     pos_entity: input_select.rolllade_RAUM_position
+#     cover_entity: COVER
+#     speicher_entity: input_number.rolllade_RAUM_speicher
+#     aktuelle_position: "{{ state_attr(cover_entity, 'current_position') | int(50) }}"
+#     speicherwert: "{{ states(speicher_entity) | int(101) }}"
+#     sonnenschutz_pos: "{{ states('input_number.rollladenposition_sonnenschutz') | int(35) }}"
+#     hitzeschutz_pos: "{{ states('input_number.rollladenposition_hitzeschutz') | int(15) }}"
+#     ziel: >
+#       {% set pos = states(pos_entity) %}
+#       {% if pos == "offen" %}
+#         {% if speicherwert < 101 %}{{ speicherwert }}{% else %}100{% endif %}
+#       {% elif pos == "geschlossen" %}0
+#       {% elif pos == "Sonnenschutz" %}{{ sonnenschutz_pos }}
+#       {% elif pos == "Hitzeschutz" %}{{ hitzeschutz_pos }}
+#       {% else %}none
+#       {% endif %}
+#   condition:
+#     - condition: state
+#       entity_id: FENSTER
+#       state: "off"
+#     - condition: state
+#       entity_id: input_select.rolllade_RAUM_position
+#       state:
+#         - offen
+#         - geschlossen
+#         - Sonnenschutz
+#         - Hitzeschutz
+#   action:
+#     # A) Speicherlogik für "offen": Sentinel 101 setzen (kein Rücksprung auf 100%)
+#     - if:
+#         - condition: state
+#           entity_id: input_select.rolllade_RAUM_position
+#           state: offen
+#         - condition: template
+#           value_template: "{{ speicherwert < 101 }}"
+#       then:
+#         - action: input_number.set_value
+#           target:
+#             entity_id: input_number.rolllade_RAUM_speicher
+#           data:
+#             value: 101
+#     # B) Speicherlogik Sonnenschutz/Hitzeschutz: aktuelle Position speichern
+#     - if:
+#         - condition: state
+#           entity_id: input_select.rolllade_RAUM_position
+#           state:
+#             - Sonnenschutz
+#             - Hitzeschutz
+#         - condition: template
+#           value_template: "{{ speicherwert == 101 }}"
+#       then:
+#         - action: input_number.set_value
+#           target:
+#             entity_id: input_number.rolllade_RAUM_speicher
+#           data:
+#             value: "{{ aktuelle_position }}"
+#     # C) Cover fahren
+#     - if:
+#         - condition: template
+#           value_template: "{{ ziel is not none and ziel | int != aktuelle_position }}"
+#       then:
+#         - action: cover.set_cover_position
+#           target:
+#             entity_id: COVER
+#           data:
+#             position: "{{ ziel | int }}"
+#     # D) Immer "fertig" quittieren — verhindert Re-Trigger
+#     - action: input_select.select_option
+#       target:
+#         entity_id: input_select.rolllade_RAUM_position
+#       data:
+#         option: fertig
+
+# --- Automation B: Fenster öffnen → Cover hochfahren ---
+#
+# - alias: "Rolllade RAUM — Fenster öffnen"
+#   id: cover_RAUM_fenster_auf
+#   description: "Fenster auf → Cover 100% (Position speichern wenn Sonnenschutz aktiv)"
+#   mode: single
+#   trigger:
+#     - trigger: state
+#       entity_id: FENSTER
+#       from: "off"
+#       to: "on"
+#       not_from:
+#         - unavailable
+#         - unknown
+#   variables:
+#     aktuelle_position: "{{ state_attr('COVER', 'current_position') | int(50) }}"
+#     sonnenschutz_schwelle: "{{ states('input_number.rollladenposition_sonnenschutz') | int(35) }}"
+#   condition:
+#     - condition: template
+#       value_template: "{{ aktuelle_position < 70 }}"
+#   action:
+#     - if:
+#         - condition: template
+#           value_template: "{{ aktuelle_position <= sonnenschutz_schwelle }}"
+#       then:
+#         - action: input_number.set_value
+#           target:
+#             entity_id: input_number.rolllade_RAUM_speicher
+#           data:
+#             value: "{{ aktuelle_position }}"
+#     - action: cover.set_cover_position
+#       target:
+#         entity_id: COVER
+#       data:
+#         position: 100
+#     - action: input_select.select_option
+#       target:
+#         entity_id: input_select.rolllade_RAUM_position
+#       data:
+#         option: offen

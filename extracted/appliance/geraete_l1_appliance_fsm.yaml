@@ -1,0 +1,576 @@
+# OPTIONAL: If Powercalc (HACS) is installed and no physical power sensor
+# is available, Powercalc can create virtual power sensors.
+# These work as input for this pattern. Accuracy: ±10-20% (device dependent).
+# OPTIONAL: Wenn Powercalc (HACS) installiert ist und kein physischer
+# Power-Sensor vorhanden, kann Powercalc virtuelle Power-Sensoren
+# erstellen. Diese funktionieren als Input für dieses Muster.
+# Genauigkeit: ±10-20% (geräteabhängig, keine echte Messung).
+#
+# INFO: LIA Muster — Geraete-Zustandsmaschine (6-State FSM)
+# INFO: Domain: geraete
+# INFO: Level: L1 (input_select State Machine)
+# INFO: Community-Equivalent: Appliance Power State Detection (leofabri, 101k Views)
+# INFO: Pattern: Power sensor → 6-State FSM → Notification
+# INFO: Prerequisite: sensor mit Power (W), Smart Plug
+#
+# States: IDLE → RUNNING → PAUSED → FINISHING → DONE → IDLE
+#         IDLE → UNPLUGGED (wenn unavailable)
+#         UNPLUGGED → IDLE (wenn available + low power)
+#         DONE → IDLE (30min idle power = auto-reset)
+#
+# Cleanest appliance pattern from the community. Timer-based instead of
+# wait_for_trigger — therefore HA restart safe.
+# Sauberstes Appliance-Pattern der Community. Timer-basiert statt
+# wait_for_trigger — dadurch HA-Restart-sicher.
+#
+# Transitions (Standard K.3):
+#   IDLE → RUNNING : power > start (for 2min debounce)
+#   IDLE → UNPLUGGED : sensor unavailable
+#   RUNNING → PAUSED : power < pause
+#   RUNNING → UNPLUGGED : sensor unavailable
+#   RUNNING → FINISHING : power < idle (direkt, kein Pause-Zwischenschritt)
+#   PAUSED → RUNNING : power > start
+#   PAUSED → FINISHING : power < idle
+#   PAUSED → UNPLUGGED : sensor unavailable
+#   FINISHING → DONE : finish_timer expired
+#   FINISHING → RUNNING : power > start (Schleudergang)
+#   FINISHING → UNPLUGGED : sensor unavailable
+#   DONE → IDLE : power < idle for 30min (auto-reset)
+#   DONE → RUNNING : power > start (neuer Waschgang ohne Reset)
+#   DONE → UNPLUGGED : sensor unavailable
+#   UNPLUGGED → IDLE : sensor available + power <= idle
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_select:
+  lia_waschmaschine_state:  # DEPLOY: lia_XX_DEVICE_state
+    name: "Waschmaschine Status"  # DEPLOY: device name
+    options:
+      - idle
+      - running
+      - paused
+      - finishing
+      - done
+      - unplugged
+    # INFO: Kein initial: — HA stellt letzten Wert aus .storage wieder her (AP-10)
+
+timer:
+  lia_waschmaschine_finish_delay:  # DEPLOY: lia_XX_DEVICE_finish_delay
+    name: "Waschmaschine Finish-Timer"
+    duration: "00:05:00"  # DEPLOY: delay before "done" (typical: 3-15 min)
+    restore: true
+
+  lia_waschmaschine_startup:  # DEPLOY: lia_XX_DEVICE_startup
+    name: "Waschmaschine Startup-Timer"
+    duration: "00:00:30"
+    restore: false  # INFO: Timer ueberlebt HA-Restart
+
+  lia_waschmaschine_done_reset:  # DEPLOY: lia_XX_DEVICE_done_reset
+    name: "Waschmaschine Done-Reset-Timer"
+    duration: "00:30:00"  # INFO: 30min idle in DONE → auto-reset to IDLE
+    restore: true
+
+  lia_waschmaschine_start_debounce:  # DEPLOY: lia_XX_DEVICE_start_debounce
+    name: "Waschmaschine Start-Debounce"
+    duration: "00:02:00"  # INFO: 2min debounce gegen Power-Spikes (AP-MEDIUM)
+    restore: true
+
+input_boolean:
+  lia_waschmaschine_notified:  # DEPLOY: lia_XX_DEVICE_notified
+    name: "Waschmaschine Benachrichtigt"
+
+# ── Automation ───────────────────────────────────────────────────────
+automation:
+  - id: lia_waschmaschine_fsm  # DEPLOY: lia_XX_DEVICE_fsm
+    alias: "Waschmaschine — Status-Automat"
+    description: "Erkennt Geraetestatus anhand Leistungsaufnahme (6-State FSM K.3)"
+    mode: queued
+    max: 10
+    triggers:
+      # Power sensor update
+      # Power-Sensor Update
+      - trigger: state
+        entity_id: sensor.waschmaschine_power  # DEPLOY: power sensor (W)
+        id: power_update
+        not_from:
+          - unavailable
+          - unknown
+      # Power sensor unavailable (plug pulled)
+      # Power-Sensor unavailable (Stecker gezogen)
+      - trigger: state
+        entity_id: sensor.waschmaschine_power  # DEPLOY: power sensor
+        to: unavailable
+        id: unplugged
+        not_from:
+          - unavailable
+          - unknown
+      # Power sensor available (plug back in)
+      # Power-Sensor available (Stecker wieder drin)
+      - trigger: state
+        entity_id: sensor.waschmaschine_power  # DEPLOY: power sensor
+        from: unavailable
+        id: plugged_in
+        not_from:
+          - unknown
+      # Finish-Timer abgelaufen → DONE
+      - trigger: state
+        entity_id: timer.lia_waschmaschine_finish_delay  # DEPLOY: match timer
+        from: active
+        to: idle
+        not_from:
+          - unavailable
+          - unknown
+        id: finish_timer_done
+      # Done-Reset-Timer abgelaufen → IDLE
+      - trigger: state
+        entity_id: timer.lia_waschmaschine_done_reset  # DEPLOY: match timer
+        from: active
+        to: idle
+        not_from:
+          - unavailable
+          - unknown
+        id: done_reset_expired
+      # Start-Debounce abgelaufen → RUNNING bestaetigt
+      - trigger: state
+        entity_id: timer.lia_waschmaschine_start_debounce  # DEPLOY: match timer
+        from: active
+        to: idle
+        not_from:
+          - unavailable
+          - unknown
+        id: start_debounce_done
+      # HA-Restart Recovery
+      - trigger: homeassistant
+        event: start
+        id: ha_restart
+    conditions: []
+    actions:
+      - variables:
+          current_state: "{{ states('input_select.lia_waschmaschine_state') }}"
+          # DEPLOY: match input_select
+          power: "{{ states('sensor.waschmaschine_power') | float(0) }}"
+          # DEPLOY: match power sensor
+          start_threshold: 10    # DEPLOY: Watts when device starts (typical: 5-20W)
+          idle_threshold: 3      # DEPLOY: Watts when device is idle (typical: 1-5W)
+          pause_threshold: 5     # DEPLOY: Watts during pause (typical: 3-8W)
+      - choose:
+          # ── Plug pulled → UNPLUGGED ────────────────
+          # ── Stecker gezogen → UNPLUGGED ────────────────
+          - conditions:
+              - condition: trigger
+                id: unplugged
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_waschmaschine_finish_delay  # DEPLOY
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_waschmaschine_done_reset  # DEPLOY
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_waschmaschine_start_debounce  # DEPLOY
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_waschmaschine_state  # DEPLOY
+                data:
+                  option: unplugged
+
+          # ── Plug back in → UNPLUGGED → IDLE ─────
+          # ── Stecker wieder drin → UNPLUGGED → IDLE ─────
+          # INFO: Standard K.3: UNPLUGGED → IDLE (available + power <= idle)
+          # INFO: UNPLUGGED → RUNNING ist NICHT erlaubt (nur ueber IDLE)
+          - conditions:
+              - condition: trigger
+                id: plugged_in
+              - condition: template
+                value_template: "{{ current_state == 'unplugged' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_waschmaschine_state  # DEPLOY
+                data:
+                  option: idle
+
+          # ── IDLE → Start debounce (power above start threshold) ─
+          # ── IDLE → Start-Debounce (Power ueber Start-Schwelle) ─
+          # INFO: 2min Debounce gegen Power-Spikes (CG MEDIUM Fix)
+          - conditions:
+              - condition: trigger
+                id: power_update
+              - condition: template
+                value_template: "{{ current_state == 'idle' }}"
+              - condition: template
+                value_template: "{{ power > start_threshold }}"
+            sequence:
+              # INFO: Start debounce timer only if not already running
+              - condition: template
+                value_template: "{{ states('timer.lia_waschmaschine_start_debounce') != 'active' }}"
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_waschmaschine_start_debounce  # DEPLOY
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_waschmaschine_start_debounce  # DEPLOY
+
+          # ── IDLE → Cancel debounce when power drops ──
+          # ── IDLE → Debounce abbrechen wenn Power faellt ──
+          - conditions:
+              - condition: trigger
+                id: power_update
+              - condition: template
+                value_template: "{{ current_state == 'idle' }}"
+              - condition: template
+                value_template: "{{ power <= start_threshold }}"
+              - condition: state
+                entity_id: timer.lia_waschmaschine_start_debounce  # DEPLOY
+                state: active
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_waschmaschine_start_debounce  # DEPLOY
+
+          # ── Start debounce expired → RUNNING confirmed ──
+          # ── Start-Debounce abgelaufen → RUNNING bestaetigt ──
+          - conditions:
+              - condition: trigger
+                id: start_debounce_done
+              - condition: template
+                value_template: "{{ current_state == 'idle' }}"
+              - condition: template
+                value_template: "{{ states('sensor.waschmaschine_power') | float(0) > start_threshold }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_waschmaschine_state  # DEPLOY
+                data:
+                  option: running
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.lia_waschmaschine_notified  # DEPLOY
+              # OPTIONAL: Start-Notification
+              # - action: notify.mobile_app
+              #   data:
+              #     message: "Waschmaschine gestartet"
+
+          # ── DONE → RUNNING (new wash cycle without reset) ────
+          # ── DONE → RUNNING (neuer Waschgang ohne Reset) ────
+          - conditions:
+              - condition: trigger
+                id: power_update
+              - condition: template
+                value_template: "{{ current_state == 'done' }}"
+              - condition: template
+                value_template: "{{ power > start_threshold }}"
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_waschmaschine_done_reset  # DEPLOY
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_waschmaschine_state  # DEPLOY
+                data:
+                  option: running
+              - action: input_boolean.turn_off
+                target:
+                  entity_id: input_boolean.lia_waschmaschine_notified  # DEPLOY
+
+          # ── DONE → IDLE (30min idle power = auto-reset) ────
+          # INFO: CG CRITICAL Fix — DONE → IDLE Transition
+          - conditions:
+              - condition: trigger
+                id: done_reset_expired
+              - condition: template
+                value_template: "{{ current_state == 'done' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_waschmaschine_state  # DEPLOY
+                data:
+                  option: idle
+
+          # ── DONE → Start Done-Reset Timer bei idle power ──
+          - conditions:
+              - condition: trigger
+                id: power_update
+              - condition: template
+                value_template: "{{ current_state == 'done' }}"
+              - condition: template
+                value_template: "{{ power <= idle_threshold }}"
+            sequence:
+              # INFO: Nur starten wenn nicht schon laufend
+              - condition: template
+                value_template: "{{ states('timer.lia_waschmaschine_done_reset') != 'active' }}"
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_waschmaschine_done_reset  # DEPLOY
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_waschmaschine_done_reset  # DEPLOY
+
+          # ── RUNNING → FINISHING (power drops directly to idle) ──
+          # ── RUNNING → FINISHING (Power faellt direkt auf Idle) ──
+          - conditions:
+              - condition: trigger
+                id: power_update
+              - condition: template
+                value_template: "{{ current_state == 'running' }}"
+              - condition: template
+                value_template: "{{ power <= idle_threshold }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_waschmaschine_state  # DEPLOY
+                data:
+                  option: finishing
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_waschmaschine_finish_delay  # DEPLOY
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_waschmaschine_finish_delay  # DEPLOY
+
+          # ── RUNNING → PAUSED (power drops below pause threshold) ──
+          # ── RUNNING → PAUSED (Power faellt unter Pause-Schwelle) ──
+          - conditions:
+              - condition: trigger
+                id: power_update
+              - condition: template
+                value_template: "{{ current_state == 'running' }}"
+              - condition: template
+                value_template: "{{ power < pause_threshold and power > idle_threshold }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_waschmaschine_state  # DEPLOY
+                data:
+                  option: paused
+
+          # ── PAUSED → RUNNING (power rises again) ──────────
+          # ── PAUSED → RUNNING (Power steigt wieder) ──────────
+          - conditions:
+              - condition: trigger
+                id: power_update
+              - condition: template
+                value_template: "{{ current_state == 'paused' }}"
+              - condition: template
+                value_template: "{{ power > start_threshold }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_waschmaschine_state  # DEPLOY
+                data:
+                  option: running
+
+          # ── PAUSED → FINISHING (power stays low) ───────
+          # ── PAUSED → FINISHING (Power bleibt niedrig) ───────
+          - conditions:
+              - condition: trigger
+                id: power_update
+              - condition: template
+                value_template: "{{ current_state == 'paused' }}"
+              - condition: template
+                value_template: "{{ power <= idle_threshold }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_waschmaschine_state  # DEPLOY
+                data:
+                  option: finishing
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_waschmaschine_finish_delay  # DEPLOY
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_waschmaschine_finish_delay  # DEPLOY
+
+          # ── FINISHING → DONE (timer expired) ─────────────
+          # ── FINISHING → DONE (Timer abgelaufen) ─────────────
+          - conditions:
+              - condition: trigger
+                id: finish_timer_done
+              - condition: template
+                value_template: "{{ current_state == 'finishing' }}"
+            sequence:
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_waschmaschine_state  # DEPLOY
+                data:
+                  option: done
+              # INFO: Start done-reset timer immediately
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_waschmaschine_done_reset  # DEPLOY
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_waschmaschine_done_reset  # DEPLOY
+              # Notification (only once)
+              # Notification (nur einmal)
+              - condition: state
+                entity_id: input_boolean.lia_waschmaschine_notified  # DEPLOY
+                state: "off"
+              - action: input_boolean.turn_on
+                target:
+                  entity_id: input_boolean.lia_waschmaschine_notified  # DEPLOY
+              - action: persistent_notification.create
+                data:
+                  title: "Waschmaschine fertig"  # DEPLOY: device name
+                  message: "Die Waesche kann rausgenommen werden."
+                  notification_id: lia_waschmaschine_done  # DEPLOY
+              # OPTIONAL: Mobile Push
+              # - action: notify.mobile_app
+              #   data:
+              #     title: "Waschmaschine fertig"
+              #     message: "Waesche rausholen!"
+
+          # ── FINISHING → RUNNING (power rises again, e.g. spin cycle) ──
+          # ── FINISHING → RUNNING (Power steigt wieder, z.B. Schleudergang) ──
+          - conditions:
+              - condition: trigger
+                id: power_update
+              - condition: template
+                value_template: "{{ current_state == 'finishing' }}"
+              - condition: template
+                value_template: "{{ power > start_threshold }}"
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_waschmaschine_finish_delay  # DEPLOY
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_waschmaschine_state  # DEPLOY
+                data:
+                  option: running
+
+          # ── HA-Restart → Full reconciliation (all 6 paths) ──
+          # ── HA-Restart → Vollstaendige Reconciliation (alle 6 Pfade) ──
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              # AP-01: Timer statt delay >= 5s
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_waschmaschine_startup  # DEPLOY
+              - wait_for_trigger:
+                  - trigger: state
+                    entity_id: timer.lia_waschmaschine_startup  # DEPLOY
+                    from: active
+                    to: idle
+                timeout: "00:00:45"
+                continue_on_timeout: true
+              - variables:
+                  power_now: "{{ states('sensor.waschmaschine_power') | float(0) }}"
+                  # DEPLOY: power sensor
+                  restart_state: "{{ states('input_select.lia_waschmaschine_state') }}"
+                  sensor_available: "{{ states('sensor.waschmaschine_power') not in ['unavailable', 'unknown'] }}"
+              - choose:
+                  # ── Sensor unavailable → UNPLUGGED ──
+                  # ── Sensor nicht erreichbar → UNPLUGGED ──
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ not sensor_available }}"
+                    sequence:
+                      - action: timer.cancel
+                        target:
+                          entity_id: timer.lia_waschmaschine_finish_delay  # DEPLOY
+                      - action: timer.cancel
+                        target:
+                          entity_id: timer.lia_waschmaschine_done_reset  # DEPLOY
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_waschmaschine_state  # DEPLOY
+                        data:
+                          option: unplugged
+
+                  # ── RUNNING + power > start → OK, bleiben ──
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ restart_state == 'running' and power_now > start_threshold }}"
+                    sequence: []  # INFO: alles OK
+
+                  # ── RUNNING + power < idle → FINISHING + timer ──
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ restart_state == 'running' and power_now <= idle_threshold }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_waschmaschine_state  # DEPLOY
+                        data:
+                          option: finishing
+                      - action: timer.cancel
+                        target:
+                          entity_id: timer.lia_waschmaschine_finish_delay  # DEPLOY
+                      - action: timer.start
+                        target:
+                          entity_id: timer.lia_waschmaschine_finish_delay  # DEPLOY
+
+                  # ── PAUSED + power > start → RUNNING ──
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ restart_state == 'paused' and power_now > start_threshold }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_waschmaschine_state  # DEPLOY
+                        data:
+                          option: running
+
+                  # ── PAUSED + power < idle → FINISHING + timer ──
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ restart_state == 'paused' and power_now <= idle_threshold }}"
+                    sequence:
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_waschmaschine_state  # DEPLOY
+                        data:
+                          option: finishing
+                      - action: timer.cancel
+                        target:
+                          entity_id: timer.lia_waschmaschine_finish_delay  # DEPLOY
+                      - action: timer.start
+                        target:
+                          entity_id: timer.lia_waschmaschine_finish_delay  # DEPLOY
+
+                  # ── FINISHING + power < idle → Timer neustarten (Restzeit verloren) ──
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ restart_state == 'finishing' and power_now <= idle_threshold }}"
+                    sequence:
+                      - action: timer.cancel
+                        target:
+                          entity_id: timer.lia_waschmaschine_finish_delay  # DEPLOY
+                      - action: timer.start
+                        target:
+                          entity_id: timer.lia_waschmaschine_finish_delay  # DEPLOY
+
+                  # ── FINISHING + power > start → RUNNING (Schleudergang nach Restart) ──
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ restart_state == 'finishing' and power_now > start_threshold }}"
+                    sequence:
+                      - action: timer.cancel
+                        target:
+                          entity_id: timer.lia_waschmaschine_finish_delay  # DEPLOY
+                      - action: input_select.select_option
+                        target:
+                          entity_id: input_select.lia_waschmaschine_state  # DEPLOY
+                        data:
+                          option: running
+
+                  # ── DONE → OK, bleiben (done_reset timer hat restore: true) ──
+                  - conditions:
+                      - condition: template
+                        value_template: "{{ restart_state == 'done' }}"
+                    sequence:
+                      # INFO: Sicherstellen dass done_reset timer laeuft
+                      - condition: template
+                        value_template: "{{ power_now <= idle_threshold }}"
+                      - condition: template
+                        value_template: "{{ states('timer.lia_waschmaschine_done_reset') != 'active' }}"
+                      - action: timer.cancel
+                        target:
+                          entity_id: timer.lia_waschmaschine_done_reset  # DEPLOY
+                      - action: timer.start
+                        target:
+                          entity_id: timer.lia_waschmaschine_done_reset  # DEPLOY

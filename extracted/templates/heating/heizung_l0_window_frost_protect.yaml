@@ -1,0 +1,62 @@
+# INFO: LIA Muster — Frostschutz bei offenem Fenster
+# INFO: Domain: heizung
+# INFO: Level: L0
+# INFO: Pattern: Window open + outdoor temp < threshold → frost protect temp
+# INFO: Prerequisite: binary_sensor window, climate entity, outdoor temp sensor
+
+automation:
+  - id: lia_05_bad_frost_protect  # DEPLOY: lia_XX_RAUM_frost_protect
+    alias: "05 Bad — Frostschutz bei Fenster"
+    description: "Setzt Frostschutz-Temperatur wenn Fenster bei Kaelte offen"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.bad_fenster  # DEPLOY: window sensor
+        to: "on"
+        for:
+          minutes: 2  # DEPLOY: Debounce
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      - condition: numeric_state
+        entity_id: sensor.aussen_temperatur  # DEPLOY: outdoor temperature
+        below: 10  # DEPLOY: outdoor temp threshold (°C)
+      - condition: not
+        conditions:
+          - condition: state
+            entity_id: climate.bad_heizung  # DEPLOY: climate entity
+            state: "off"
+    actions:
+      - action: climate.set_temperature
+        target:
+          entity_id: climate.bad_heizung  # DEPLOY: climate entity
+        data:
+          temperature: 5  # INFO: Frostschutz-Temperatur
+
+  - id: lia_05_bad_frost_protect_restore  # DEPLOY: lia_XX_RAUM_frost_restore
+    alias: "05 Bad — Frostschutz aufheben"
+    description: "Stellt Komfort-Temperatur nach Fenster-Schliessen wieder her"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.bad_fenster  # DEPLOY: same window sensor
+        to: "off"
+        for:
+          seconds: 30
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - action: climate.set_temperature
+        target:
+          entity_id: climate.bad_heizung  # DEPLOY: climate entity
+        data:
+          # INFO: float(21) is the Jinja2 fallback if the helper doesn't exist.
+          # INFO: float(21) ist der Jinja2-Fallback wenn der Helper nicht existiert.
+          # This is not a hardcoded restore — the real value comes from the input_number.
+          # Das ist kein hardcoded Restore — der echte Wert kommt aus dem input_number.
+          temperature: >-
+            {{ states('input_number.lia_05_bad_temp_comfort') | float(21) }}
+            {# DEPLOY: match comfort-temperature helper #}

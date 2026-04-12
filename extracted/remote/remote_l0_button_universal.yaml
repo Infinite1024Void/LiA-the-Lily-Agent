@@ -1,0 +1,117 @@
+# INFO: LIA Muster — Universeller Taster/Remote Controller
+# INFO: Domain: remote
+# INFO: Level: L0
+# INFO: Community-Equivalent: IKEA Remotes Control Anything (95k Views), epmatt Hooks
+# INFO: Pattern: Button event → Action mapping (kurz/lang/doppel pro Taste)
+# INFO: Prerequisite: ZHA/Z2M device mit Event-Support
+#
+# UNIVERSAL: Works with IKEA, Hue, Aqara, Tuya, Sonoff —
+# UNIVERSELL: Funktioniert mit IKEA, Hue, Aqara, Tuya, Sonoff —
+# Claude adapts event types and button IDs to the specific device.
+# Claude passt Event-Types und Tasten-IDs an das konkrete Geraet an.
+# No separate blueprint per device needed.
+# Kein separates Blueprint pro Geraet noetig.
+
+automation:
+  - id: lia_flur_taster_steuerung  # DEPLOY: lia_XX_RAUM_taster
+    alias: "Flur — Taster-Steuerung"  # DEPLOY: room + device name
+    description: "Universelle Taster-Zuordnung"
+    mode: queued
+    max: 5
+    triggers:
+      # ── ZHA Event (IKEA, Hue, Aqara) ──────────────
+      - trigger: event
+        event_type: zha_event
+        event_data:
+          device_ieee: "aa:bb:cc:dd:ee:ff:00:11"  # DEPLOY: IEEE address
+          # DEPLOY: Claude findet die Adresse via lia inventory
+        id: zha_event
+
+      # ── Z2M Event (Alternative) ───────────────────
+      # - trigger: mqtt
+      #   topic: "zigbee2mqtt/Flur Taster/action"  # DEPLOY: Z2M device name
+      #   id: z2m_event
+
+      # ── State Event (Shelly, WiFi-Taster) ─────────
+      # - trigger: state
+      #   entity_id: sensor.flur_taster_action  # DEPLOY
+      #   id: state_event
+    conditions: []
+    actions:
+      - variables:
+          # ZHA: Extract command from event
+          # ZHA: Command aus Event extrahieren
+          command: >-
+            {% if trigger.id == 'zha_event' %}
+              {{ trigger.event.data.command }}
+            {% elif trigger.id == 'z2m_event' %}
+              {{ trigger.payload }}
+            {% else %}
+              {{ trigger.to_state.state }}
+            {% endif %}
+          # DEPLOY: Claude mapped Commands basierend auf Geraetetyp:
+          # IKEA 5-Button: toggle, brightness_up_click, brightness_down_click,
+          #                arrow_left_click, arrow_right_click, *_hold, *_release
+          # Hue Dimmer: on_press, on_hold, off_press, off_hold, up_press, down_press
+          # Aqara Mini: single, double, hold
+          # Tuya 4-Button: 1_single, 1_double, 2_single, 2_double, ...
+      - choose:
+          # ── Button 1 short → light toggle ────────────
+          # ── Taste 1 Kurz → Licht Toggle ────────────
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ command in ['toggle', 'on_press', 'single', '1_single'] }}
+                  {# DEPLOY: Claude setzt die richtigen Command-Names #}
+            sequence:
+              - action: light.toggle
+                target:
+                  entity_id: light.flur_decke  # DEPLOY: target entity
+
+          # ── Button 1 long → scene ───────────────────
+          # ── Taste 1 Lang → Szene ───────────────────
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ command in ['on_hold', 'hold', '1_double'] }}
+            sequence:
+              - action: scene.turn_on
+                target:
+                  entity_id: scene.flur_hell  # DEPLOY: scene entity
+
+          # ── Button 2 short → brighter ──────────────────
+          # ── Taste 2 Kurz → Heller ──────────────────
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ command in ['brightness_up_click', 'up_press', '2_single'] }}
+            sequence:
+              - action: light.turn_on
+                target:
+                  entity_id: light.flur_decke  # DEPLOY
+                data:
+                  brightness_step_pct: 20
+
+          # ── Button 3 short → dimmer ─────────────────
+          # ── Taste 3 Kurz → Dunkler ─────────────────
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ command in ['brightness_down_click', 'down_press', '3_single'] }}
+            sequence:
+              - action: light.turn_on
+                target:
+                  entity_id: light.flur_decke  # DEPLOY
+                data:
+                  brightness_step_pct: -20
+
+          # ── Button 4 short → all off ───────────────
+          # ── Taste 4 Kurz → Alles aus ───────────────
+          - conditions:
+              - condition: template
+                value_template: >-
+                  {{ command in ['off_press', 'arrow_right_click', '4_single'] }}
+            sequence:
+              - action: light.turn_off
+                target:
+                  entity_id: all

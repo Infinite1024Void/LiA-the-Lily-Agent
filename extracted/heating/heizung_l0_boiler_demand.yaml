@@ -1,0 +1,193 @@
+# INFO: LIA Muster — Brenner-Bedarfssteuerung
+# INFO: Domain: heizung
+# INFO: Level: L0
+# INFO: Pattern: Offene Thermostate zaehlen → Brenner-Freigabe steuern
+# INFO: Prerequisite: climate entities (Thermostate), switch entity (Brenner-Freigabe/Relais)
+# INFO: Community-Equivalent: Boiler Demand Control, Smart Boiler (verbreitet bei alten Heizkesseln)
+#
+# Use case: Old boiler without built-in demand detection.
+# Anwendungsfall: Alter Heizkessel ohne eigene Bedarfserkennung.
+# Burner runs permanently otherwise, wasting gas/oil.
+# Brenner laeuft sonst permanent und verbraucht unnoetig Gas/Oel.
+#
+# Logic:
+# Logik:
+# - Counts climate entities currently heating (hvac_action == "heating")
+# - Zaehlt climate entities die aktuell heizen (hvac_action == "heating")
+# - >= 1 heating → boiler release ON (switch.turn_on)
+# - >= 1 heizend → Brenner-Freigabe AN (switch.turn_on)
+# - 0 heating → boiler release OFF (switch.turn_off)
+# - 0 heizend → Brenner-Freigabe AUS (switch.turn_off)
+#
+# DEPLOY: Boiler release is typically a relay (Shelly, Sonoff)
+# DEPLOY: Brenner-Freigabe ist typischerweise ein Relais (Shelly, Sonoff)
+# that bridges the boiler contact. Do NOT switch the burner directly!
+# das den Brenner-Kontakt brueckt. NICHT den Brenner direkt schalten!
+# Always use the existing boiler contact (potential-free).
+# Immer ueber den vorhandenen Brenner-Kontakt (potentialfrei).
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_boolean:
+  lia_boiler_demand_aktiv:
+    name: "Brenner-Bedarfssteuerung aktiv"
+    icon: mdi:fire
+
+timer:
+  lia_boiler_demand_startup:
+    duration: "00:01:00"  # DEPLOY: startup delay for entity init
+    restore: false
+  lia_boiler_demand_off_delay:
+    name: "Brenner Abschaltverzoegerung"
+    duration: "00:05:00"  # DEPLOY: Nachlaufzeit bevor Brenner aus (Default: 5 Min)
+    restore: true
+    # INFO: Prevents boiler short-cycling. Thermostat closes briefly →
+    # INFO: Verhindert Brenner-Taktung. Thermostat schliesst kurz →
+    # burner runs 5 more min → cleaner combustion.
+    # Brenner laeuft noch 5 Min nach → sauberere Verbrennung.
+
+# ── Automation: Check thermostat demand ───────────────────────────────
+# ── Automation: Thermostat-Demand pruefen ────────────────────────────
+automation:
+  - id: lia_boiler_demand_check
+    alias: "Heizung — Brenner-Bedarfssteuerung"
+    description: "Brenner-Freigabe basierend auf offenen Thermostaten"
+    mode: queued
+    max: 5
+    triggers:
+      # Thermostat state changes (heating/idle)
+      # Thermostat-State aendert sich (heating/idle)
+      - trigger: state
+        entity_id:
+          - climate.wohnzimmer_heizung    # DEPLOY: alle climate entities
+          - climate.bad_heizung            # DEPLOY
+          - climate.schlafzimmer_heizung   # DEPLOY
+          - climate.kueche_heizung         # DEPLOY
+          # DEPLOY: Claude fuegt alle climate entities aus lia inventory hinzu
+        attribute: hvac_action
+        not_from:
+          - unavailable
+          - unknown
+        id: thermostat_change
+      # Off-delay expired
+      # Off-Delay abgelaufen
+      - trigger: state
+        entity_id: timer.lia_boiler_demand_off_delay
+        from: active
+        to: idle
+        not_from:
+          - unavailable
+          - unknown
+        id: off_delay_done
+      # HA-Restart
+      - trigger: event
+        event_type: homeassistant_started
+        id: ha_restart
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_boiler_demand_aktiv
+        state: "on"
+    actions:
+      - variables:
+          # DEPLOY: Alle climate entities auflisten
+          heating_count: >-
+            {{ expand([
+              'climate.wohnzimmer_heizung',
+              'climate.bad_heizung',
+              'climate.schlafzimmer_heizung',
+              'climate.kueche_heizung'
+            ])
+            | selectattr('attributes.hvac_action', 'defined')
+            | selectattr('attributes.hvac_action', 'eq', 'heating')
+            | list | length }}
+          any_heating: "{{ heating_count | int > 0 }}"
+          boiler_on: "{{ is_state('switch.brenner_freigabe', 'on') }}"
+      - choose:
+          # ── HA-Restart → Reconciliation ────────────────────
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_boiler_demand_startup
+              - wait_for_trigger:
+                  - trigger: state
+                    entity_id: timer.lia_boiler_demand_startup
+                    from: active
+                    to: idle
+                timeout: "00:01:00"
+                continue_on_timeout: true
+              - variables:
+                  heating_count: >-
+                    {{ expand([
+                      'climate.wohnzimmer_heizung',
+                      'climate.bad_heizung',
+                      'climate.schlafzimmer_heizung',
+                      'climate.kueche_heizung'
+                    ])
+                    | selectattr('attributes.hvac_action', 'defined')
+                    | selectattr('attributes.hvac_action', 'eq', 'heating')
+                    | list | length }}
+                  any_heating: "{{ heating_count | int > 0 }}"
+              - if:
+                  - condition: template
+                    value_template: "{{ any_heating }}"
+                then:
+                  - action: switch.turn_on
+                    target:
+                      entity_id: switch.brenner_freigabe  # DEPLOY: boiler relay switch
+                else:
+                  - action: switch.turn_off
+                    target:
+                      entity_id: switch.brenner_freigabe  # DEPLOY: boiler relay switch
+
+          # ── Thermostat heating → boiler ON (immediately) ────
+          # ── Thermostat heizt → Brenner AN (sofort) ────────
+          - conditions:
+              - condition: trigger
+                id: thermostat_change
+              - condition: template
+                value_template: "{{ any_heating and not boiler_on }}"
+            sequence:
+              # Cancel off-delay if running
+              # Off-Delay abbrechen falls laufend
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_boiler_demand_off_delay
+              - action: switch.turn_on
+                target:
+                  entity_id: switch.brenner_freigabe  # DEPLOY: boiler relay switch
+
+          # ── No thermostat heating → start off-delay ───────
+          # ── Kein Thermostat heizt → Off-Delay starten ─────
+          - conditions:
+              - condition: trigger
+                id: thermostat_change
+              - condition: template
+                value_template: "{{ not any_heating and boiler_on }}"
+            sequence:
+              - action: timer.cancel
+                target:
+                  entity_id: timer.lia_boiler_demand_off_delay
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_boiler_demand_off_delay
+
+          # ── Off-delay expired → boiler OFF ─────────────────
+          # ── Off-Delay abgelaufen → Brenner AUS ────────────
+          - conditions:
+              - condition: trigger
+                id: off_delay_done
+              - condition: template
+                value_template: "{{ not any_heating }}"
+            sequence:
+              - action: switch.turn_off
+                target:
+                  entity_id: switch.brenner_freigabe  # DEPLOY: boiler relay switch
+              - action: persistent_notification.create
+                data:
+                  title: "🔥 Brenner aus"
+                  message: >-
+                    Kein Thermostat heizt — Brenner-Freigabe deaktiviert.
+                    {{ now().strftime('%H:%M') }}
+                  notification_id: lia_boiler_demand

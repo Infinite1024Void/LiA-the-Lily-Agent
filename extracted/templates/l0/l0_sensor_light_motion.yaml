@@ -1,0 +1,112 @@
+# L0 — Sensor-Licht mit Motion + Manual Override
+# lily-agent · CLAUDE_PRESENCE.md
+# Quelle: Blackshome Sensor Light v8.5 (4.226+ Replies) + Manual Control Tracker Pattern
+#
+# Platzhalter:
+#   <motion_sensor>          — binary_sensor.raum_motion
+#   <light_entity>           — light.raum_decke
+#   <manual_override_helper> — input_boolean.raum_licht_manual
+#   <time_delay_minutes>     — Ausschaltverzögerung in Minuten (typisch: 5)
+#   <lux_sensor>             — sensor.raum_lux (optional — Zeile entfernen wenn kein Sensor)
+#   <lux_threshold>          — Lux-Wert unterhalb dem Licht angeht (typisch: 50)
+#   <override_reset_minutes> — Wie lange Manual-Override aktiv bleibt (typisch: 60)
+#
+# Voraussetzung:
+#   input_boolean.<manual_override_helper> muss existieren (unten als Vorlage)
+#
+# Hinweise:
+#   - context.parent_id is none = manuell bedient (keine Automation hat ausgelöst)
+#   - not_from: [unavailable, unknown] verhindert Trigger bei HA-Neustart
+#   - Lux-Check optional: Zeile entfernen wenn kein Sensor vorhanden
+#   - Override-Reset: nach <override_reset_minutes> übernimmt Automation wieder
+
+# --- Automation 1: Motion AN → Licht an ---
+
+automation:
+  - alias: "RAUM Licht AN (Motion)"
+    id: RAUM_light_motion_on
+    description: "Bewegung → Licht an (wenn nicht manuell übersteuert)"
+    mode: single
+    trigger:
+      - trigger: state
+        entity_id: <motion_sensor>
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+    condition:
+      - condition: state
+        entity_id: input_boolean.<manual_override_helper>
+        state: "off"
+      # Lux-Check (optional — entfernen wenn kein Sensor):
+      - condition: numeric_state
+        entity_id: <lux_sensor>
+        below: <lux_threshold>
+    action:
+      # ⚠️ WARNUNG: Licht schaltet sich physisch an.
+      - action: light.turn_on
+        target:
+          entity_id: <light_entity>
+
+  # --- Automation 2: Motion AUS → Licht aus nach Delay ---
+
+  - alias: "RAUM Licht AUS (Motion weg)"
+    id: RAUM_light_motion_off
+    description: "Keine Bewegung → Licht nach Delay aus"
+    mode: restart
+    trigger:
+      - trigger: state
+        entity_id: <motion_sensor>
+        to: "off"
+        for:
+          minutes: <time_delay_minutes>
+        not_from:
+          - unavailable
+          - unknown
+    condition:
+      - condition: state
+        entity_id: input_boolean.<manual_override_helper>
+        state: "off"
+      - condition: state
+        entity_id: <light_entity>
+        state: "on"
+    action:
+      # ⚠️ WARNUNG: Licht schaltet sich physisch aus.
+      - action: light.turn_off
+        target:
+          entity_id: <light_entity>
+
+  # --- Automation 3: Manual Override erkennen ---
+
+  - alias: "RAUM Licht Manual Override"
+    id: RAUM_light_manual_override
+    description: "Licht manuell bedient → Override aktivieren"
+    mode: restart
+    trigger:
+      - trigger: state
+        entity_id: <light_entity>
+        not_from:
+          - unavailable
+          - unknown
+    condition:
+      - condition: template
+        value_template: >
+          {{ trigger.to_state.context.parent_id is none
+             or trigger.to_state.context.user_id is not none }}
+    action:
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.<manual_override_helper>
+      # Override nach Timeout automatisch aufheben
+      - delay:
+          minutes: <override_reset_minutes>
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.<manual_override_helper>
+
+# --- Helper ---
+
+input_boolean:
+  <manual_override_helper>:
+    name: "RAUM Licht Manual"
+    icon: mdi:hand-back-right

@@ -1,0 +1,141 @@
+# INFO: LIA Muster — Wetter-Forecast fuer Heizungssteuerung
+# INFO: Domain: helper / heizung / control
+# INFO: Level: Infrastruktur (Phase 2.1)
+# INFO: Prerequisite: weather entity in HA (z.B. weather.home, OpenWeatherMap)
+#
+# Extracts forecast data relevant for heating control:
+# - Outdoor temperature next 3h, 6h, 12h (min + trend)
+# - Temperature trend (falling/stable/rising)
+# - Forecast-based heating demand signal
+#
+# Extrahiert Forecast-Daten fuer Heizungssteuerung:
+# - Aussentemperatur naechste 3h, 6h, 12h (Minimum + Trend)
+# - Temperatur-Trend (fallend/stabil/steigend)
+# - Forecast-basiertes Heizbedarfs-Signal
+#
+# HA weather entities provide forecast via weather.get_forecasts action.
+# We use a trigger-based template sensor that refreshes every 30 minutes.
+
+# ── Template sensors (trigger-based for forecast access) ───────────────
+template:
+  - trigger:
+      - platform: time_pattern
+        minutes: "/30"
+      - platform: homeassistant
+        event: start
+    action:
+      - action: weather.get_forecasts
+        target:
+          entity_id: weather.home  # DEPLOY: weather entity
+        data:
+          type: hourly
+        response_variable: forecast_data
+    sensor:
+      # Minimum outdoor temperature in next 3 hours
+      # Minimale Aussentemperatur in den naechsten 3 Stunden
+      - name: "Forecast Min 3h"  # DEPLOY
+        unique_id: lia_forecast_min_3h  # DEPLOY
+        unit_of_measurement: "°C"
+        device_class: temperature
+        icon: mdi:weather-cloudy-clock
+        state: >-
+          {% set ns = namespace(min_temp=99) %}
+          {% set fc = forecast_data['weather.home'].forecast[:3] %}
+          {# DEPLOY: weather entity #}
+          {% for item in fc %}
+            {% set t = item.temperature | float(99) %}
+            {% if t < ns.min_temp %}{% set ns.min_temp = t %}{% endif %}
+          {% endfor %}
+          {% if ns.min_temp < 99 %}{{ ns.min_temp | round(1) }}
+          {% else %}unavailable{% endif %}
+
+      # Minimum outdoor temperature in next 6 hours
+      - name: "Forecast Min 6h"  # DEPLOY
+        unique_id: lia_forecast_min_6h  # DEPLOY
+        unit_of_measurement: "°C"
+        device_class: temperature
+        icon: mdi:weather-cloudy-clock
+        state: >-
+          {% set ns = namespace(min_temp=99) %}
+          {% set fc = forecast_data['weather.home'].forecast[:6] %}
+          {# DEPLOY: weather entity #}
+          {% for item in fc %}
+            {% set t = item.temperature | float(99) %}
+            {% if t < ns.min_temp %}{% set ns.min_temp = t %}{% endif %}
+          {% endfor %}
+          {% if ns.min_temp < 99 %}{{ ns.min_temp | round(1) }}
+          {% else %}unavailable{% endif %}
+
+      # Minimum outdoor temperature in next 12 hours
+      - name: "Forecast Min 12h"  # DEPLOY
+        unique_id: lia_forecast_min_12h  # DEPLOY
+        unit_of_measurement: "°C"
+        device_class: temperature
+        icon: mdi:weather-cloudy-clock
+        state: >-
+          {% set ns = namespace(min_temp=99) %}
+          {% set fc = forecast_data['weather.home'].forecast[:12] %}
+          {# DEPLOY: weather entity #}
+          {% for item in fc %}
+            {% set t = item.temperature | float(99) %}
+            {% if t < ns.min_temp %}{% set ns.min_temp = t %}{% endif %}
+          {% endfor %}
+          {% if ns.min_temp < 99 %}{{ ns.min_temp | round(1) }}
+          {% else %}unavailable{% endif %}
+
+      # Temperature trend: compare now vs 6h forecast
+      # Temperatur-Trend: aktuell vs 6h Forecast vergleichen
+      - name: "Forecast Trend"  # DEPLOY
+        unique_id: lia_forecast_trend  # DEPLOY
+        icon: mdi:trending-up
+        state: >-
+          {% set now_t = states('sensor.aussen_temperatur') | float(none) %}
+          {# DEPLOY: outdoor temperature sensor #}
+          {% set fc = forecast_data['weather.home'].forecast[:6] %}
+          {# DEPLOY: weather entity #}
+          {% if fc | length > 0 and now_t is not none %}
+            {% set future_t = fc[-1].temperature | float(now_t) %}
+            {% set delta = future_t - now_t %}
+            {% if delta < -2 %}stark_fallend
+            {% elif delta < -0.5 %}fallend
+            {% elif delta > 2 %}stark_steigend
+            {% elif delta > 0.5 %}steigend
+            {% else %}stabil{% endif %}
+          {% else %}unknown{% endif %}
+        attributes:
+          delta_6h: >-
+            {% set now_t = states('sensor.aussen_temperatur') | float(0) %}
+            {# DEPLOY: outdoor temperature sensor #}
+            {% set fc = forecast_data['weather.home'].forecast[:6] %}
+            {# DEPLOY: weather entity #}
+            {% if fc | length > 0 %}
+              {{ (fc[-1].temperature | float(now_t) - now_t) | round(1) }}
+            {% else %}0{% endif %}
+
+      # Heating demand signal based on forecast
+      # Heizbedarf-Signal basierend auf Forecast
+      - name: "Forecast Heizbedarf"  # DEPLOY
+        unique_id: lia_forecast_heating_demand  # DEPLOY
+        icon: mdi:radiator
+        state: >-
+          {% set min_6h = forecast_data['weather.home'].forecast[:6] %}
+          {# DEPLOY: weather entity #}
+          {% set ns = namespace(min_temp=99) %}
+          {% for item in min_6h %}
+            {% set t = item.temperature | float(99) %}
+            {% if t < ns.min_temp %}{% set ns.min_temp = t %}{% endif %}
+          {% endfor %}
+          {% if ns.min_temp >= 18 %}kein_bedarf
+          {% elif ns.min_temp >= 12 %}niedrig
+          {% elif ns.min_temp >= 5 %}mittel
+          {% elif ns.min_temp >= 0 %}hoch
+          {% else %}sehr_hoch{% endif %}
+        attributes:
+          min_6h: >-
+            {% set fc = forecast_data['weather.home'].forecast[:6] %}
+            {% set ns = namespace(min_temp=99) %}
+            {% for item in fc %}
+              {% set t = item.temperature | float(99) %}
+              {% if t < ns.min_temp %}{% set ns.min_temp = t %}{% endif %}
+            {% endfor %}
+            {{ ns.min_temp | round(1) if ns.min_temp < 99 else 'unavailable' }}

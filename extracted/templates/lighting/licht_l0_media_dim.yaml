@@ -1,0 +1,89 @@
+# INFO: LIA Muster — Medien-Lichtsteuerung
+# INFO: Domain: licht
+# INFO: Level: L0 (stateless)
+# INFO: Pattern: Media Player an → Helligkeit merken → dimmen. Media aus → wiederherstellen.
+# INFO: Prerequisite: media_player, light, input_number (brightness store)
+#
+# Stores previous brightness in input_number before dimming.
+# On media stop, previous brightness is restored.
+# Speichert vorherige Helligkeit in input_number bevor gedimmt wird.
+# Bei Media-Stop wird vorherige Helligkeit wiederhergestellt.
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_number:
+  lia_wohnzimmer_media_brightness_store:  # DEPLOY: lia_XX_RAUM_media_brightness_store
+    name: "Wohnzimmer gespeicherte Helligkeit"  # DEPLOY: room name
+    min: 0
+    max: 100
+    step: 1
+    # Kein initial: — AP-10
+    unit_of_measurement: "%"
+
+# ── Automations ──────────────────────────────────────────────────────
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  - id: lia_wohnzimmer_media_dim  # DEPLOY: lia_XX_RAUM_media_dim
+    alias: "Wohnzimmer — Medien Licht dimmen"  # DEPLOY: room name
+    description: "Licht dimmen wenn Media Player startet"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: media_player.wohnzimmer_tv  # DEPLOY: media player entity
+        to: "playing"
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      # Only dim when light is currently on
+      # Nur dimmen wenn Licht aktuell an ist
+      - condition: state
+        entity_id: light.wohnzimmer_decke  # DEPLOY: light entity
+        state: "on"
+    actions:
+      # Save brightness
+      # Helligkeit speichern
+      - action: input_number.set_value
+        target:
+          entity_id: input_number.lia_wohnzimmer_media_brightness_store  # DEPLOY
+        data:
+          value: "{{ state_attr('light.wohnzimmer_decke', 'brightness') | float(255) / 255 * 100 | round(0) }}"
+          # DEPLOY: light entity in template
+      # Dim the light
+      # Licht dimmen
+      - action: light.turn_on
+        target:
+          entity_id: light.wohnzimmer_decke  # DEPLOY: light entity
+        data:
+          brightness_pct: 20  # DEPLOY: media dimming level (20% = Kino-Stimmung)
+          transition: 3       # DEPLOY: fade duration in seconds
+
+  - id: lia_wohnzimmer_media_restore  # DEPLOY: lia_XX_RAUM_media_restore
+    alias: "Wohnzimmer — Medien Licht wiederherstellen"  # DEPLOY: room name
+    description: "Licht wiederherstellen wenn Media Player stoppt"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: media_player.wohnzimmer_tv  # DEPLOY: media player entity
+        from: "playing"
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      # Only restore if light is still on (not manually turned off)
+      # Nur wiederherstellen wenn Licht noch an (nicht manuell ausgeschaltet)
+      - condition: state
+        entity_id: light.wohnzimmer_decke  # DEPLOY: light entity
+        state: "on"
+      # Only if stored value is valid (> 0)
+      # Nur wenn gespeicherter Wert sinnvoll (> 0)
+      - condition: numeric_state
+        entity_id: input_number.lia_wohnzimmer_media_brightness_store  # DEPLOY
+        above: 0
+    actions:
+      - action: light.turn_on
+        target:
+          entity_id: light.wohnzimmer_decke  # DEPLOY: light entity
+        data:
+          brightness_pct: "{{ states('input_number.lia_wohnzimmer_media_brightness_store') | int(100) }}"
+          # DEPLOY: input_number entity in template
+          transition: 3  # DEPLOY: fade duration in seconds

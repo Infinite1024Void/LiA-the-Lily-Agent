@@ -1,0 +1,42 @@
+# L0 — Wasserleck-Alarm
+# lily-agent · CLAUDE_SECURITY.md UC-S01
+#
+# Platzhalter:
+#   <leak_sensors>    — Liste der Leck-Sensoren
+#   <notify_service>  — notify.notify oder notify.mobile_app_*
+#
+# Hinweise:
+#   - critical: 1 umgeht iOS Stumm-/Fokus-Modus (AP-S01)
+#   - mode: parallel erlaubt mehrere gleichzeitige Lecks
+
+# --- AN: Leck erkannt → Sofort-Alarm ---
+alias: "Wasserleck Alarm"
+description: "Critical Notification bei Wasserleck-Erkennung"
+mode: parallel
+max: 10
+trigger:
+  - trigger: state
+    entity_id: <leak_sensors>
+    #  - binary_sensor.waschmaschine_water_leak
+    #  - binary_sensor.spuelmaschine_water_leak
+    #  - binary_sensor.bad_water_leak
+    #  - binary_sensor.heizraum_water_leak
+    to: "on"
+    not_from:
+      - unavailable
+      - unknown
+action:
+  - action: <notify_service>
+    data:
+      title: "⚠️ WASSERLECK ERKANNT"
+      message: >
+        {{ trigger.to_state.attributes.friendly_name }}
+        um {{ now().strftime('%H:%M') }}.
+        Sofort prüfen!
+      data:
+        push:
+          sound:
+            name: default
+            critical: 1
+            volume: 1.0
+        tag: "water_leak_{{ trigger.entity_id }}"

@@ -1,0 +1,45 @@
+# l0_dusk_light.yaml
+# L0 — Daemmerungslicht Split AN/AUS (Aussenlicht)
+# Sonnenauf-/untergang als Trigger — kein Zustand, kein Timer
+#
+# ANPASSEN:
+#   XX    → Raumkuerzel (00, 01 ...)
+#   RAUM  → Raumname (Einfahrt, Garten ...)
+#   <light_entity>    → Licht-Entity (oder Liste: [light.a, light.b])
+#   offset_on         → Offset vor Sonnenuntergang (z.B. "-00:30:00")
+#   offset_off        → Offset nach Sonnenaufgang (z.B. "00:30:00")
+#
+# Typische Aktoren: Shelly 1/Plus, SONOFF Basic, Zigbee Plug,
+#   HmIP-FSM/BSM, jede switch/light Entity
+#
+# smarthomelily | GNU GPL v3
+
+# --- AN (Daemmerung) ---
+- id: "l0_XX_RAUM_dusk_on"
+  alias: "XX RAUM Licht AN (Daemmerung)"
+  description: "L0 Split AN — Sonnenuntergang → Licht an"
+  mode: single
+  triggers:
+    - trigger: sun
+      event: sunset
+      offset: "offset_on"
+  conditions: []
+  actions:
+    - action: light.turn_on
+      target:
+        entity_id: <light_entity>
+
+# --- AUS (Morgen) ---
+- id: "l0_XX_RAUM_dawn_off"
+  alias: "XX RAUM Licht AUS (Morgen)"
+  description: "L0 Split AUS — Sonnenaufgang → Licht aus"
+  mode: single
+  triggers:
+    - trigger: sun
+      event: sunrise
+      offset: "offset_off"
+  conditions: []
+  actions:
+    - action: light.turn_off
+      target:
+        entity_id: <light_entity>

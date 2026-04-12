@@ -1,0 +1,123 @@
+# INFO: LIA Muster — Notification Throttle (Anti-Spam)
+# INFO: Domain: notification
+# INFO: Level: L0 (stateless)
+# INFO: Community-Equivalent: "How to limit notifications?" (Top 10 Forum Question)
+# INFO: Pattern: Max 1 Notification pro Typ pro X Minuten. Cooldown per input_datetime.
+# INFO: Prerequisite: input_datetime (per notification type)
+#
+# Prevents notification spam:
+# Verhindert Notification-Spam:
+#   - Sensor flutters → 50 identical notifications
+#   - Sensor flattert → 50 gleiche Notifications
+#   - Timer re-triggers → repeated "done" messages
+#   - Timer re-triggert → wiederholte "fertig" Meldungen
+#   - Motion sensor → push on every movement
+#   - Motion-Sensor → Push bei jeder Bewegung
+#
+# Pattern: Check if cooldown has expired before every notification.
+# Pattern: Vor jeder Notification pruefen ob Cooldown abgelaufen.
+# Uses input_datetime as timestamp of the last send.
+# Nutzt input_datetime als Timestamp des letzten Sends.
+#
+# USAGE: This pattern is a BUILDING BLOCK integrated into other patterns.
+# USAGE: Dieses Pattern ist ein BAUSTEIN der in andere Patterns integriert wird.
+# Claude uses this pattern when an automation could produce notification spam.
+# Claude nutzt dieses Pattern wenn eine Automation Notification-Spam erzeugen koennte.
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_datetime:
+  lia_last_notify_battery_low:
+    name: "Letzte Battery-Low Notification"
+    has_date: true
+    has_time: true
+
+  lia_last_notify_sensor_offline:
+    name: "Letzte Sensor-Offline Notification"
+    has_date: true
+    has_time: true
+
+  lia_last_notify_motion_alert:
+    name: "Letzte Motion-Alert Notification"
+    has_date: true
+    has_time: true
+
+  # DEPLOY: Weitere Notification-Typen hier hinzufuegen
+
+# ── Scripts: Throttled Notification ──────────────────────────────────
+script:
+  lia_throttled_notify:
+    alias: "LIA — Throttled Notification"
+    description: >-
+      Sendet eine Notification nur wenn der Cooldown abgelaufen ist.
+      Verhindert Spam bei flatterenden Sensoren.
+    mode: queued
+    max: 10
+    fields:
+      notify_type:
+        description: "Typ der Notification (z.B. battery_low, sensor_offline)"
+        example: "battery_low"
+      cooldown_minutes:
+        description: "Mindestabstand zwischen Notifications in Minuten"
+        example: 60
+      title:
+        description: "Notification Titel"
+        example: "Batterie niedrig"
+      message:
+        description: "Notification Nachricht"
+        example: "Sensor XY hat nur noch 10% Batterie"
+      notification_id:
+        description: "ID fuer persistent_notification (Optional)"
+        example: "lia_battery_low_sensor_xy"
+    sequence:
+      - variables:
+          last_sent_entity: "input_datetime.lia_last_notify_{{ notify_type }}"
+          last_sent: >-
+            {{ states(last_sent_entity) | default('2000-01-01 00:00:00') }}
+          minutes_since: >-
+            {% set last = as_timestamp(last_sent) | default(0) %}
+            {{ ((as_timestamp(now()) - last) / 60) | round(0) }}
+      # Check cooldown
+      # Cooldown pruefen
+      - condition: template
+        value_template: >-
+          {{ minutes_since | int(999) >= cooldown_minutes | int(60) }}
+      # Send notification
+      # Notification senden
+      - action: persistent_notification.create
+        data:
+          title: "{{ title }}"
+          message: "{{ message }}"
+          notification_id: "{{ notification_id | default('lia_' + notify_type) }}"
+      # Update timestamp
+      # Timestamp aktualisieren
+      - action: input_datetime.set_datetime
+        target:
+          entity_id: "{{ last_sent_entity }}"
+        data:
+          datetime: "{{ now().strftime('%Y-%m-%d %H:%M:%S') }}"
+
+# ── Beispiel-Automation: Throttled Battery Alert ─────────────────────
+automation:
+  - id: lia_throttled_battery_alert_example
+    alias: "LIA — Battery Alert (Throttled)"
+    description: "Battery-Alert mit 4h Cooldown (Beispiel fuer Throttle-Pattern)"
+    mode: parallel
+    max: 10
+    triggers:
+      - trigger: numeric_state
+        entity_id:
+          - sensor.haustuer_battery
+          - sensor.wohnzimmer_fenster_battery
+          # DEPLOY: Battery entities
+        below: 15
+    conditions: []
+    actions:
+      - action: script.lia_throttled_notify
+        data:
+          notify_type: "battery_low"
+          cooldown_minutes: 240  # DEPLOY: 4h between same battery alerts
+          title: "🔋 Batterie niedrig: {{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }}"
+          message: >-
+            {{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }}:
+            {{ trigger.to_state.state }}%
+          notification_id: "lia_battery_low_{{ trigger.entity_id | replace('.', '_') }}"

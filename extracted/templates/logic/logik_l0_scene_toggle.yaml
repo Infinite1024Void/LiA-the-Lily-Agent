@@ -1,0 +1,50 @@
+# INFO: LIA Muster — Scene Toggle (AN/AUS)
+# INFO: Domain: logik
+# INFO: Level: L0
+# INFO: Community-Equivalent: Simple Scene Toggle (35k Views)
+# INFO: Pattern: Button press → if scene active: restore off, else: activate scene
+# INFO: Prerequisite: scene entity, input_boolean als State-Tracker
+
+# ── Helper ───────────────────────────────────────────────────────────
+input_boolean:
+  lia_wohnzimmer_szene_aktiv:  # DEPLOY: lia_XX_RAUM_szene_aktiv
+    name: "Wohnzimmer Szene aktiv"
+    icon: mdi:palette
+
+# ── Automation ───────────────────────────────────────────────────────
+automation:
+  - id: lia_wohnzimmer_szene_toggle  # DEPLOY
+    alias: "Wohnzimmer — Szene Toggle"
+    description: "Schaltet Szene AN/AUS per Toggle"
+    mode: single
+    triggers:
+      # DEPLOY: Trigger anpassen (Taster, Dashboard-Button, etc.)
+      - trigger: state
+        entity_id: input_boolean.lia_wohnzimmer_szene_aktiv  # DEPLOY
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - choose:
+          # Activate scene
+          # Szene aktivieren
+          - conditions:
+              - condition: state
+                entity_id: input_boolean.lia_wohnzimmer_szene_aktiv
+                state: "on"
+            sequence:
+              - action: scene.turn_on
+                target:
+                  entity_id: scene.wohnzimmer_gemutlich  # DEPLOY: scene entity
+          # Deactivate scene (all off)
+          # Szene deaktivieren (alles aus)
+          - conditions:
+              - condition: state
+                entity_id: input_boolean.lia_wohnzimmer_szene_aktiv
+                state: "off"
+            sequence:
+              - action: light.turn_off
+                target:
+                  entity_id: light.wohnzimmer_decke  # DEPLOY: light entities
+              # DEPLOY: weitere Entities die zur Szene gehoeren

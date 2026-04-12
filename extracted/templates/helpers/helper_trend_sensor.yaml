@@ -1,0 +1,25 @@
+# Helper — Trend-Sensor (Richtungserkennung)
+# lily-agent
+#
+# Erkennt ob ein Sensorwert steigt oder fällt.
+# Ideal für Feuchtigkeits-Trends (Bad: steigt = Dusche läuft).
+#
+# Platzhalter:
+#   <source_sensor>    — sensor.bad_humidity
+#   <n>             — "Bad Feuchte Trend"
+#   <unique_id>        — bad_humidity_trend
+#   <sample_duration>  — Beobachtungszeitraum (typisch: 300 = 5min)
+#   <min_gradient>     — Min. Anstieg pro Sekunde (typisch: 0.001)
+#
+# Hinweise:
+#   - binary_sensor: ON = steigend, OFF = fallend/stabil
+#   - Für Badlüfter: sample_duration: 300, min_gradient: 0.001
+
+binary_sensor:
+  - platform: trend
+    sensors:
+      <unique_id>:
+        friendly_name: "<n>"
+        entity_id: <source_sensor>
+        sample_duration: <sample_duration>
+        min_gradient: <min_gradient>

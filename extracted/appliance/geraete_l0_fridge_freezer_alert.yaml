@@ -1,0 +1,151 @@
+# INFO: LIA Muster — Kuehlschrank/Gefrierschrank-Waechter
+# INFO: Domain: geraete
+# INFO: Level: L0 (stateless)
+# INFO: Pattern: Temp > Schwelle fuer > 30min → Critical Alert. Tuer > 5min → Warnung.
+# INFO: Prerequisite: sensor.temperature (Kuehlschrank/Gefrierschrank)
+# INFO: Optional: binary_sensor.door (Tuer-Kontakt)
+#
+# Two independent monitoring functions:
+# Zwei unabhaengige Ueberwachungen:
+# 1. Temperature anomaly (compressor failure, power outage, etc.)
+# 1. Temperatur-Anomalie (Kompressor-Ausfall, Stromausfall, etc.)
+# 2. Door left open
+# 2. Tuer offen vergessen
+
+# ── Automations ──────────────────────────────────────────────────────
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  # ═══════ Fridge: Temperature alarm ═══════
+  # ═══════ Kuehlschrank: Temperatur-Alarm ═══════
+  - id: lia_kuehlschrank_temp_alarm
+    alias: "Kuehlschrank — Temperatur-Alarm"
+    description: "Critical Alert wenn Kuehlschrank-Temperatur zu hoch"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.kuehlschrank_temperatur  # DEPLOY: fridge temp sensor
+        above: 10  # DEPLOY: threshold °C (Kuehlschrank normal: 2-8°C)
+        for:
+          minutes: 30  # DEPLOY: how long before alerting (30min = defrost-safe)
+    conditions: []
+    actions:
+      - action: persistent_notification.create
+        data:
+          title: "Kuehlschrank Temperatur-Alarm"
+          message: >-
+            Kuehlschrank-Temperatur ist {{ states('sensor.kuehlschrank_temperatur') }}°C
+            (Schwelle: 10°C, seit > 30 Minuten).
+            Kompressor pruefen!
+          notification_id: lia_fridge_temp_alert
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "Kuehlschrank-Alarm"
+          message: >-
+            Temperatur {{ states('sensor.kuehlschrank_temperatur') }}°C — seit > 30min ueber 10°C.
+            Kompressor/Strom pruefen!
+          data:
+            push:
+              sound:
+                name: default
+                critical: 1
+                volume: 0.8
+            priority: high
+            ttl: 0
+            channel: alarm_stream
+
+  # ═══════ Freezer: Temperature alarm ═══════
+  # ═══════ Gefrierschrank: Temperatur-Alarm ═══════
+  - id: lia_gefrierschrank_temp_alarm
+    alias: "Gefrierschrank — Temperatur-Alarm"
+    description: "Critical Alert wenn Gefrierschrank-Temperatur zu hoch"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.gefrierschrank_temperatur  # DEPLOY: freezer temp sensor
+        above: -10  # DEPLOY: threshold °C (Gefrierschrank normal: -18 bis -15°C)
+        for:
+          minutes: 30  # DEPLOY: 30min = toleriert kurze Abtau-Zyklen
+    conditions: []
+    actions:
+      - action: persistent_notification.create
+        data:
+          title: "Gefrierschrank Temperatur-Alarm"
+          message: >-
+            Gefrierschrank-Temperatur ist {{ states('sensor.gefrierschrank_temperatur') }}°C
+            (Schwelle: -10°C, seit > 30 Minuten).
+            Sofort pruefen — Lebensmittel gefaehrdet!
+          notification_id: lia_freezer_temp_alert
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "GEFRIERSCHRANK ALARM"
+          message: >-
+            Temperatur {{ states('sensor.gefrierschrank_temperatur') }}°C — seit > 30min ueber -10°C.
+            Lebensmittel gefaehrdet! Sofort pruefen!
+          data:
+            push:
+              sound:
+                name: default
+                critical: 1
+                volume: 1.0
+            priority: high
+            ttl: 0
+            channel: alarm_stream
+
+  # ═══════ Fridge: Door left open ═══════
+  # ═══════ Kuehlschrank: Tuer offen ═══════
+  # OPTIONAL: Only if door contact sensor exists
+  # OPTIONAL: Nur wenn Tuer-Kontakt vorhanden
+  - id: lia_kuehlschrank_tuer_offen
+    alias: "Kuehlschrank — Tuer offen Warnung"
+    description: "Warnung wenn Kuehlschrank-Tuer laenger als 5min offen"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.kuehlschrank_tuer  # DEPLOY: door contact sensor
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+        for:
+          minutes: 5  # DEPLOY: door open threshold
+    conditions: []
+    actions:
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "Kuehlschrank Tuer offen"
+          message: "Die Kuehlschrank-Tuer ist seit 5 Minuten offen!"
+          data:
+            priority: high
+            ttl: 0
+
+  # ═══════ Freezer: Door left open ═══════
+  # ═══════ Gefrierschrank: Tuer offen ═══════
+  # OPTIONAL: Only if door contact sensor exists
+  # OPTIONAL: Nur wenn Tuer-Kontakt vorhanden
+  - id: lia_gefrierschrank_tuer_offen
+    alias: "Gefrierschrank — Tuer offen Warnung"
+    description: "Warnung wenn Gefrierschrank-Tuer laenger als 3min offen"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.gefrierschrank_tuer  # DEPLOY: door contact sensor
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+        for:
+          minutes: 3  # DEPLOY: door open threshold (kuerzer als Kuehlschrank)
+    conditions: []
+    actions:
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "Gefrierschrank Tuer offen"
+          message: "Die Gefrierschrank-Tuer ist seit 3 Minuten offen!"
+          data:
+            push:
+              sound:
+                name: default
+                critical: 0
+                volume: 0.8
+            priority: high
+            ttl: 0

@@ -1,0 +1,170 @@
+# INFO: LIA Muster — Internet-/Cloud-Ausfall Monitor
+# INFO: Domain: system
+# INFO: Level: L0 (stateless)
+# INFO: FSM-Standard: v1.1 (Graceful Degradation)
+# INFO: Pattern: Internet weg → Cloud-Integrationen markieren, lokale Fallbacks aktivieren
+# INFO: Prerequisite: binary_sensor.internet (ping-basiert) oder eigener Check
+#
+# Detects internet outages and warns about:
+# Erkennt Internet-Ausfaelle und warnt:
+#   - Which cloud integrations are affected
+#   - Welche Cloud-Integrationen betroffen sind
+#   - Which automations run in limited mode
+#   - Welche Automationen eingeschraenkt laufen
+#   - What the user can do now
+#   - Was der User jetzt tun kann
+#
+# Cloud-dependent features:
+# Cloud-abhaengige Funktionen:
+#   - weather.home (forecast not updated)
+#   - weather.home (Forecast wird nicht aktualisiert)
+#   - Tibber/aWATTar/EPEX Spot (prices stale)
+#   - Tibber/aWATTar/EPEX Spot (Preise veraltet)
+#   - Alexa/Google Home Voice Control (offline)
+#   - Mobile Push Notifications (delayed)
+#   - Mobile Push Notifications (verzoegert)
+#   - OTA Updates, HACS Updates
+
+# ── Template-Sensoren ────────────────────────────────────────────────
+template:
+  - binary_sensor:
+      - name: "Internet verfuegbar"
+        unique_id: lia_internet_available
+        device_class: connectivity
+        state: >-
+          {% set ping = states('binary_sensor.ping_google_dns') %}
+          {# DEPLOY: ping sensor entity — oder eigenen erstellen (s.u.) #}
+          {% if ping in ['unavailable', 'unknown'] %}false
+          {% else %}{{ ping == 'on' }}{% endif %}
+        # INFO: Wenn kein Ping-Sensor vorhanden ist, kann Claude einen erstellen:
+        # binary_sensor:
+        #   - platform: ping
+        #     host: 8.8.8.8
+        #     name: Ping Google DNS
+        #     count: 2
+        #     scan_interval: 60
+
+  - sensor:
+      - name: "Cloud Integration Status"
+        unique_id: lia_cloud_integration_status
+        state: >-
+          {% if is_state('binary_sensor.lia_internet_verfuegbar', 'off') %}
+            degraded
+          {% else %}
+            online
+          {% endif %}
+        attributes:
+          affected_services: >-
+            {% if is_state('binary_sensor.lia_internet_verfuegbar', 'off') %}
+              {{ ['weather.home', 'voice_assistants', 'mobile_push',
+                  'hacs_updates', 'cloud_integrations'] }}
+            {% else %}
+              {{ [] }}
+            {% endif %}
+
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  # ═══════ Internet down ═══════
+  # ═══════ Internet ausgefallen ═══════
+  - id: lia_internet_down
+    alias: "LIA — Internet ausgefallen"
+    description: "Warnung bei Internet-Ausfall mit betroffenen Diensten"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.lia_internet_verfuegbar
+        to: "off"
+        for: "00:02:00"  # 2min warten (vermeidet kurze Ausfaelle)
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - action: persistent_notification.create
+        data:
+          title: "🌐 Internet ausgefallen"
+          message: >-
+            Internet-Verbindung seit 2+ Minuten unterbrochen.
+
+            Betroffene Funktionen:
+            • Wetter-Vorhersage (weather.home) — wird nicht aktualisiert
+            • Voice Control (Alexa/Google) — nicht verfuegbar
+            • Mobile Push-Benachrichtigungen — verzoegert
+            • Strom-Preise (Tibber/aWATTar) — veraltet
+            • OTA/HACS Updates — nicht moeglich
+
+            NICHT betroffen (lokal):
+            • Alle Zigbee/Z-Wave/HmIP Geraete
+            • Alle lokalen Automationen
+            • Dashboard (im lokalen Netzwerk)
+
+            Massnahmen:
+            1. Router pruefen
+            2. DSL/Kabel-Status pruefen
+            3. HA Cloud-Status: Einstellungen → System → Netzwerk
+          notification_id: lia_internet_down
+
+  # ═══════ Internet restored ═══════
+  # ═══════ Internet zurueck ═══════
+  - id: lia_internet_restored
+    alias: "LIA — Internet wiederhergestellt"
+    description: "Entwarnung und Cloud-Dienste pruefen"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.lia_internet_verfuegbar
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: lia_internet_down
+      - action: persistent_notification.create
+        data:
+          title: "✅ Internet wiederhergestellt"
+          message: >-
+            Internet-Verbindung ist zurueck.
+            Cloud-Integrationen sollten sich automatisch verbinden.
+            Weather-Forecast wird beim naechsten Update aktualisiert.
+          notification_id: lia_internet_restored
+      # OPTIONAL: Cloud-Integrationen explizit neu laden
+      # - action: homeassistant.reload_config_entry
+      #   target:
+      #     entity_id: weather.home
+
+  # ═══════ Long-term outage (>1h): Degraded mode hints ═══════
+  # ═══════ Langzeit-Ausfall (>1h): Degraded-Mode Hinweise ═══════
+  - id: lia_internet_longterm_down
+    alias: "LIA — Internet Langzeit-Ausfall"
+    description: "Nach 1h Internet-Ausfall: erweiterte Degraded-Hinweise"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.lia_internet_verfuegbar
+        to: "off"
+        for: "01:00:00"
+        not_from:
+          - unavailable
+          - unknown
+    conditions: []
+    actions:
+      - action: persistent_notification.create
+        data:
+          title: "🔴 Internet > 1h offline — Degraded Mode"
+          message: >-
+            Internet ist seit ueber 1 Stunde offline.
+
+            Automatische Anpassungen:
+            • Heizkurve nutzt letzten bekannten Aussen-Wert
+              (wird mit der Zeit ungenauer)
+            • Wetter-basierte Automationen (Beschattung, PV) eingeschraenkt
+            • Push-Notifications werden nicht zugestellt
+
+            Wenn ISP-Stoerung: Abwarten.
+            Wenn Router-Problem: Neustart versuchen.
+            Wenn dauerhaft: Automationen laufen lokal weiter,
+            nur Cloud-Features fehlen.
+          notification_id: lia_internet_down

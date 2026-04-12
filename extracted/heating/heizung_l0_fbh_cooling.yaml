@@ -1,0 +1,247 @@
+# INFO: LIA Muster — FBH Kuehlung (Sommer) mit Taupunktschutz
+# INFO: Domain: heizung
+# INFO: Level: L0 (stateless)
+# INFO: Pattern: Raumtemp > Schwelle + Aussen > Innen → Kuehlung AN
+# INFO: CRITICAL: Taupunkt Raumluft > Vorlauf → SOFORT STOPPEN (Kondensation!)
+# INFO: Prerequisite: climate, sensor.temperature (innen + aussen), sensor.humidity
+# INFO: Prerequisite: helper_template_dewpoint (Taupunkt-Template-Sensor)
+#
+# Cooling via underfloor heating works ONLY when:
+# Kuehlung ueber Fussbodenheizung funktioniert NUR wenn:
+#   1. Outdoor temp > indoor temp (otherwise passive cooling is useless)
+#   1. Aussentemp > Innentemp (sonst bringt passive Kuehlung nichts)
+#   2. Flow temp > dew point of room air (otherwise condensation on pipes/screed!)
+#   2. Vorlauf-Temp > Taupunkt Raumluft (sonst Kondensation an Rohren/Estrich!)
+#
+# DEW POINT PROTECTION is NOT OPTIONAL — condensation damages screed and floors.
+# TAUPUNKTSCHUTZ ist NICHT OPTIONAL — Kondensation beschaedigt Estrich und Boeden.
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_number:
+  lia_05_bad_cooling_threshold:  # DEPLOY: lia_XX_RAUM_cooling_threshold
+    name: "Bad Kuehlung Einschaltschwelle"  # DEPLOY: room name
+    min: 22
+    max: 30
+    step: 0.5
+    # No initial: — AP-10
+    # Kein initial: — AP-10
+    unit_of_measurement: "°C"
+
+  lia_05_bad_cooling_target:  # DEPLOY: lia_XX_RAUM_cooling_target
+    name: "Bad Kuehlung Zieltemperatur"  # DEPLOY: room name
+    min: 18
+    max: 26
+    step: 0.5
+    # No initial: — AP-10
+    # Kein initial: — AP-10
+    unit_of_measurement: "°C"
+
+  lia_05_bad_cooling_vorlauf:  # DEPLOY: lia_XX_RAUM_cooling_vorlauf
+    name: "Bad Kuehlung Vorlauf-Temperatur"  # DEPLOY: room name
+    min: 14
+    max: 22
+    step: 0.5
+    # No initial: — AP-10. Typical: 18°C (NOT below 16°C due to dew point!)
+    # Kein initial: — AP-10. Typisch: 18°C (NICHT unter 16°C wegen Taupunkt!)
+    unit_of_measurement: "°C"
+
+input_boolean:
+  lia_05_bad_cooling_active:  # DEPLOY: lia_XX_RAUM_cooling_active
+    name: "Bad FBH Kuehlung aktiv"  # DEPLOY: room name
+    icon: mdi:snowflake
+
+# ── Template sensor: Room air dew point ──────────────────────────────
+# ── Template-Sensor: Taupunkt Raumluft ───────────────────────────────
+# INFO: Magnus formula (sufficiently accurate for living spaces)
+# INFO: Magnus-Formel (ausreichend genau fuer Wohnraeume)
+template:
+  - sensor:
+      - name: "Bad Taupunkt"  # DEPLOY: room name
+        unique_id: lia_05_bad_dewpoint  # DEPLOY
+        unit_of_measurement: "°C"
+        device_class: temperature
+        state_class: measurement
+        state: >-
+          {% set t = states('sensor.bad_temperatur') | float(none) %}
+          {% set rh = states('sensor.bad_luftfeuchtigkeit') | float(none) %}
+          {# DEPLOY: indoor temp + humidity sensors #}
+          {% if t is none or rh is none or rh <= 0 %}
+            unavailable
+          {% else %}
+            {% set a = 17.625 %}
+            {% set b = 243.04 %}
+            {% set alpha = (a * t) / (b + t) + (rh / 100.0) | log %}
+            {{ ((b * alpha) / (a - alpha)) | round(1) }}
+          {% endif %}
+        availability: >-
+          {{ states('sensor.bad_temperatur') not in ['unavailable', 'unknown']
+             and states('sensor.bad_luftfeuchtigkeit') not in ['unavailable', 'unknown'] }}
+
+  # Safety binary sensor: Dew point warning
+  # Sicherheits-Binary-Sensor: Taupunkt-Warnung
+  - binary_sensor:
+      - name: "Bad Taupunkt-Warnung"  # DEPLOY: room name
+        unique_id: lia_05_bad_dewpoint_warning  # DEPLOY
+        device_class: moisture
+        icon: mdi:water-alert
+        state: >-
+          {% set dewpoint = states('sensor.lia_05_bad_taupunkt') | float(none) %}
+          {% set vorlauf = states('input_number.lia_05_bad_cooling_vorlauf') | float(18) %}
+          {# DEPLOY: dewpoint sensor + vorlauf helper #}
+          {% if dewpoint is none %}true
+          {% else %}{{ dewpoint >= (vorlauf - 2.0) }}{% endif %}
+          {# INFO: 2°C Sicherheitsmarge — triggert BEVOR Kondensation einsetzt #}
+        availability: >-
+          {{ states('sensor.lia_05_bad_taupunkt') not in ['unavailable', 'unknown'] }}
+
+# ── Automations ──────────────────────────────────────────────────────
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  # ═══════ TAUPUNKTSCHUTZ: SOFORT STOPPEN (hoechste Prio) ═══════
+  - id: lia_05_bad_cooling_dewpoint_stop  # DEPLOY: lia_XX_RAUM_cooling_dewpoint_stop
+    alias: "05 Bad — KUEHLUNG TAUPUNKT-STOPP"  # DEPLOY: room name
+    description: "SOFORT Kuehlung stoppen bei Taupunkt-Gefahr (Kondensation!)"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: binary_sensor.lia_05_bad_taupunkt_warnung  # DEPLOY: dewpoint warning sensor
+        to: "on"
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_05_bad_cooling_active  # DEPLOY
+        state: "on"
+    actions:
+      - action: climate.set_hvac_mode
+        target:
+          entity_id: climate.bad_heizung  # DEPLOY: climate entity
+        data:
+          hvac_mode: "off"
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.lia_05_bad_cooling_active  # DEPLOY
+      - action: persistent_notification.create
+        data:
+          title: "FBH Kuehlung GESTOPPT — Taupunkt!"
+          message: >-
+            Bad: Taupunkt {{ states('sensor.lia_05_bad_taupunkt') }}°C
+            ist zu nah an Vorlauf {{ states('input_number.lia_05_bad_cooling_vorlauf') }}°C.
+            Kondensationsgefahr! Kuehlung deaktiviert.
+          notification_id: lia_cooling_dewpoint_05_bad
+      - action: notify.mobile_app_andy  # DEPLOY: notification target
+        data:
+          title: "FBH Kuehlung GESTOPPT"
+          message: >-
+            Bad: Taupunkt-Warnung! {{ states('sensor.lia_05_bad_taupunkt') }}°C
+            — Kondensationsgefahr. Kuehlung deaktiviert.
+          data:
+            push:
+              sound:
+                name: default
+                critical: 1
+                volume: 0.8
+            priority: high
+            ttl: 0
+            channel: alarm_stream
+
+  # ═══════ Turn on cooling ═══════
+  # ═══════ Kuehlung einschalten ═══════
+  - id: lia_05_bad_cooling_on  # DEPLOY: lia_XX_RAUM_cooling_on
+    alias: "05 Bad — FBH Kuehlung AN"  # DEPLOY: room name
+    description: "Kuehlung starten wenn Raumtemp ueber Schwelle und Bedingungen ok"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.bad_temperatur  # DEPLOY: indoor temp sensor
+        above: input_number.lia_05_bad_cooling_threshold
+        for:
+          minutes: 15  # DEPLOY: stabilization (avoid short spikes)
+    conditions:
+      # Outdoor must be warmer than indoor (otherwise UFH cooling is useless)
+      # Aussen muss waermer sein als innen (sonst bringt FBH-Kuehlung nichts)
+      - condition: template
+        value_template: >-
+          {{ states('sensor.aussen_temperatur') | float(20)
+             > states('sensor.bad_temperatur') | float(25) }}
+        # DEPLOY: outdoor temp sensor
+      # DEW POINT PROTECTION: No start during dew point warning
+      # TAUPUNKTSCHUTZ: Kein Start bei Taupunkt-Warnung
+      - condition: state
+        entity_id: binary_sensor.lia_05_bad_taupunkt_warnung  # DEPLOY
+        state: "off"
+      # Not yet active
+      # Noch nicht aktiv
+      - condition: state
+        entity_id: input_boolean.lia_05_bad_cooling_active  # DEPLOY
+        state: "off"
+    actions:
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.lia_05_bad_cooling_active  # DEPLOY
+      - action: climate.set_temperature
+        target:
+          entity_id: climate.bad_heizung  # DEPLOY: climate entity
+        data:
+          temperature: "{{ states('input_number.lia_05_bad_cooling_vorlauf') | float(18) }}"
+      - action: climate.set_hvac_mode
+        target:
+          entity_id: climate.bad_heizung  # DEPLOY
+        data:
+          hvac_mode: cool  # DEPLOY: oder "auto" je nach Climate-Entity
+
+  # ═══════ Turn off cooling: Target reached ═══════
+  # ═══════ Kuehlung ausschalten: Ziel erreicht ═══════
+  - id: lia_05_bad_cooling_off  # DEPLOY: lia_XX_RAUM_cooling_off
+    alias: "05 Bad — FBH Kuehlung AUS"  # DEPLOY: room name
+    description: "Kuehlung stoppen wenn Zieltemperatur erreicht"
+    mode: single
+    triggers:
+      - trigger: numeric_state
+        entity_id: sensor.bad_temperatur  # DEPLOY: indoor temp sensor
+        below: input_number.lia_05_bad_cooling_target
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_05_bad_cooling_active  # DEPLOY
+        state: "on"
+    actions:
+      - action: climate.set_hvac_mode
+        target:
+          entity_id: climate.bad_heizung  # DEPLOY
+        data:
+          hvac_mode: "off"
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.lia_05_bad_cooling_active  # DEPLOY
+
+  # ═══════ Turn off cooling: Outdoor cooler than indoor ═══════
+  # ═══════ Kuehlung ausschalten: Aussen kuehler als innen ═══════
+  - id: lia_05_bad_cooling_off_outdoor  # DEPLOY: lia_XX_RAUM_cooling_off_outdoor
+    alias: "05 Bad — Kuehlung AUS (Aussentemp)"  # DEPLOY: room name
+    description: "Kuehlung stoppen wenn Aussen kuehler als Innen"
+    mode: single
+    triggers:
+      - trigger: template
+        value_template: >-
+          {{ states('sensor.aussen_temperatur') | float(20)
+             <= states('sensor.bad_temperatur') | float(25) }}
+        # DEPLOY: outdoor + indoor temp sensors
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_05_bad_cooling_active  # DEPLOY
+        state: "on"
+    actions:
+      - action: climate.set_hvac_mode
+        target:
+          entity_id: climate.bad_heizung  # DEPLOY
+        data:
+          hvac_mode: "off"
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.lia_05_bad_cooling_active  # DEPLOY
+      # OPTIONAL: Fenster-oeffnen Hinweis
+      # - action: notify.mobile_app_andy
+      #   data:
+      #     title: "FBH Kuehlung gestoppt"
+      #     message: "Aussen ist kuehler — Fenster oeffnen ist effektiver."

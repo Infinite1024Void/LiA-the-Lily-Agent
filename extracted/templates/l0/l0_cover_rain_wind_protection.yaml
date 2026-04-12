@@ -1,0 +1,60 @@
+# L0 — Markisen-/Sonnensegel-Schutz bei Regen und Wind
+# lily-agent · CLAUDE_SHADING.md
+# Quelle: CCA Rain Protection, Rain Protection Blind Controller Blueprint
+#
+# Schützt ausfahrbare Abdeckungen (Markisen, Sonnensegel) vor Beschädigung.
+# Bei Wind > Schwelle ODER Regen → sofort einfahren.
+# KEIN Wiederausfahren — Nutzer entscheidet selbst wann sicher.
+#
+# Platzhalter:
+#   <cover_entity>     — cover.markise_terrasse
+#   <wind_sensor>      — sensor.wind_speed (km/h oder m/s)
+#   <wind_threshold>   — Schwelle (typisch: 30 km/h oder 8 m/s)
+#   <rain_sensor>      — binary_sensor.regen ODER sensor.rain_rate
+#   <notify_service>   — notify.notify
+#
+# Hinweise:
+#   - Wind-Schwelle: Markise Hersteller-Angabe beachten (typisch 25-35 km/h)
+#   - Sofort-Reaktion: KEIN for: Timer — Sturmböe reicht für Schaden
+#   - Nur für ausfahrbare Covers — Rollläden brauchen das NICHT
+#   - Bei fehlenden Sensoren: Weather-Entity als Fallback
+
+alias: "Markise Wetterschutz"
+description: "Fährt Markise bei Wind oder Regen sofort ein"
+mode: single
+trigger:
+  # Wind über Schwelle
+  - trigger: numeric_state
+    entity_id: <wind_sensor>
+    above: <wind_threshold>
+    not_from:
+      - unavailable
+      - unknown
+    id: wind
+  # Regen erkannt (binary_sensor)
+  - trigger: state
+    entity_id: <rain_sensor>
+    to: "on"
+    not_from:
+      - unavailable
+      - unknown
+    id: rain
+condition:
+  # Nur wenn Markise nicht schon eingefahren
+  - condition: not
+    conditions:
+      - condition: state
+        entity_id: <cover_entity>
+        state: "closed"
+action:
+  # ⚠️ WARNUNG: Markise fährt physisch ein.
+  - action: cover.close_cover
+    target:
+      entity_id: <cover_entity>
+  - action: <notify_service>
+    data:
+      title: "🌧️ Markise eingefahren"
+      message: >
+        Wetterschutz aktiv — {{ 'Wind' if trigger.id == 'wind' else 'Regen' }}
+        erkannt um {{ now().strftime('%H:%M') }}.
+        Markise wurde automatisch eingefahren.

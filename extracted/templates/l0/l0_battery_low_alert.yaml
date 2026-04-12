@@ -1,0 +1,32 @@
+# L0 — Batterie niedrig Warnung (Trigger-basiert, manuelle Liste)
+# lily-agent
+# Fuer automatische Discovery aller Batterien → l0_battery_scheduled_scan.yaml
+#
+# Platzhalter:
+#   <battery_sensors>  — Liste der Batterie-Sensoren
+#   <threshold>        — Schwelle in % (Default: 15)
+#   <notify_service>   — notify.notify
+#
+# Hinweise:
+#   - Batterie-Entities NICHT aus Recorder excluden (AP-S05)
+#   - mode: parallel für mehrere gleichzeitige Warnungen
+
+alias: "Sensor Batterie niedrig"
+description: "Warnung wenn Sensor-Batterie unter Schwelle fällt"
+mode: parallel
+max: 20
+trigger:
+  - trigger: numeric_state
+    entity_id: <battery_sensors>
+    #  - sensor.rauchmelder_flur_battery
+    #  - sensor.wasserleck_kueche_battery
+    #  - sensor.haustuer_battery
+    #  - sensor.fenster_bad_battery
+    below: <threshold>
+action:
+  - action: <notify_service>
+    data:
+      title: "🔋 Batterie niedrig"
+      message: >
+        {{ trigger.to_state.attributes.friendly_name }}:
+        {{ trigger.to_state.state }}% — Batterie wechseln!

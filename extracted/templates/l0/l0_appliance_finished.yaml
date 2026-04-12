@@ -1,0 +1,61 @@
+# L0 — Gerät fertig (Waschmaschine/Trockner/Spülmaschine)
+# lily-agent
+# Einfachste Variante: AN/AUS per input_boolean.
+# Fuer restart-safe State Machine mit Mid-Cycle-Handling:
+#   → l1_appliance_monitor.yaml
+#
+# Platzhalter:
+#   <power_sensor>     — sensor.waschmaschine_power (Shelly Plug S etc.)
+#   <power_threshold>  — Schwelle in W (typisch: 5)
+#   <power_running>    — Laufend-Schwelle in W (typisch: 10)
+#   <delay_minutes>    — Minuten unter Schwelle bis "fertig" (typisch: 3)
+#   <notify_service>   — notify.notify
+#   <device_name>      — "Waschmaschine" / "Trockner" / "Spülmaschine"
+#
+# Hinweise:
+#   - Waschmaschine pausiert zwischen Waschen und Schleudern
+#     → delay_minutes ≥ 3 verhindert Fehlmeldung
+#   - power_threshold = Standby-Verbrauch + Puffer (messen!)
+
+# --- AN: Gerät läuft (Strom > Schwelle) ---
+alias: "XX_DEVICE Gestartet"
+description: "Merkt wenn Gerät anfängt zu arbeiten"
+mode: single
+triggers:
+  - trigger: numeric_state
+    entity_id: <power_sensor>
+    above: <power_running>
+    for: "00:00:30"
+actions:
+  - action: input_boolean.turn_on
+    target:
+      entity_id: input_boolean.xx_device_running
+
+# --- AUS: Gerät fertig (Strom unter Schwelle für X Minuten) ---
+alias: "XX_DEVICE Fertig"
+description: "Notification wenn Gerät fertig"
+mode: single
+triggers:
+  - trigger: numeric_state
+    entity_id: <power_sensor>
+    below: <power_threshold>
+    for:
+      minutes: <delay_minutes>
+condition:
+  - condition: state
+    entity_id: input_boolean.xx_device_running
+    state: "on"
+actions:
+  - action: input_boolean.turn_off
+    target:
+      entity_id: input_boolean.xx_device_running
+  - action: <notify_service>
+    data:
+      title: "✅ <device_name> fertig"
+      message: "<device_name> ist fertig — Wäsche aufhängen!"
+
+# --- Helper ---
+# input_boolean:
+#   xx_device_running:
+#     name: "XX_DEVICE läuft"
+#     icon: mdi:washing-machine

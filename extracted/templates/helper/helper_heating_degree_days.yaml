@@ -1,0 +1,82 @@
+# INFO: LIA Muster — Heizgradtage (HDD) Sensor
+# INFO: Domain: helper / heizung / energie
+# INFO: Level: Infrastruktur
+# INFO: Pattern: HDD = max(0, Basis - Tagesmittel_Aussen) → kumuliert pro Tag
+# INFO: Prerequisite: sensor.temperature (Aussen)
+#
+# Heating Degree Days (HDD) normalize energy consumption:
+# Cold week = high HDD = more consumption expected
+# Mild week = low HDD = less consumption expected
+# Comparison: kWh/HDD instead of absolute kWh → weather-independent
+#
+# Base temperature: 20°C (DE standard, heating below 20°C)
+# CG review: MANDATORY for UFH A/B testing, otherwise scientifically useless
+# Heizgradtage (HDD) normieren den Energieverbrauch:
+# Kalte Woche = hohe HDD = mehr Verbrauch erwartet
+# Milde Woche = niedrige HDD = weniger Verbrauch erwartet
+# Vergleich: kWh/HDD statt absoluter kWh → wetterunabhaengig
+#
+# Basis-Temperatur: 20°C (DE-Standard, unter 20°C wird geheizt)
+# CG-Review: PFLICHT fuer FBH A/B-Test, sonst wissenschaftlich wertlos
+
+template:
+  - sensor:
+      # Current heating degree hours (HDD per hour = base for daily sum)
+      # Aktuelle Heizgradstunden (HDD pro Stunde = Basis fuer Tagessumme)
+      - name: "Heizgradstunden aktuell"
+        unique_id: lia_heating_degree_hours
+        unit_of_measurement: "°C·h"
+        icon: mdi:thermometer-minus
+        state_class: measurement
+        state: >-
+          {% set t_out = states('sensor.aussen_temperatur') | float(none) %}
+          {# DEPLOY: outdoor temperature sensor #}
+          {% set basis = 20.0 %}
+          {# INFO: DE-Standard Heizgrenze 20°C #}
+          {% if t_out is not none %}
+            {{ [0, (basis - t_out)] | max | round(1) }}
+          {% else %}
+            unavailable
+          {% endif %}
+
+      # Outdoor temperature bin (cold/mild/warm) for heating rate classification
+      # Aussentemperatur-Bin (kalt/mild/warm) fuer Aufheizraten-Klassifikation
+      - name: "Aussen Temperatur Bin"
+        unique_id: lia_outdoor_temp_bin
+        icon: mdi:thermometer-lines
+        state: >-
+          {% set t = states('sensor.aussen_temperatur') | float(none) %}
+          {# DEPLOY: outdoor temperature sensor #}
+          {% if t is none %}unknown
+          {% elif t < 0 %}frost
+          {% elif t < 5 %}kalt
+          {% elif t < 10 %}kuhl
+          {% elif t < 15 %}mild
+          {% else %}warm{% endif %}
+        attributes:
+          temp: "{{ states('sensor.aussen_temperatur') | float(0) }}"
+          description: >-
+            {% set t = states('sensor.aussen_temperatur') | float(none) %}
+            {% if t is none %}Kein Sensor
+            {% elif t < 0 %}Frost (< 0°C) — Hoechste Heizlast
+            {% elif t < 5 %}Kalt (0-5°C) — Hohe Heizlast
+            {% elif t < 10 %}Kuehl (5-10°C) — Normale Heizlast
+            {% elif t < 15 %}Mild (10-15°C) — Geringe Heizlast
+            {% else %}Warm (> 15°C) — Keine Heizlast{% endif %}
+
+# ── Daily sum via utility_meter (daily reset) ────────────────────────
+# ── Tages-Summe via utility_meter (daily reset) ─────────────────────
+# INFO: The template sensor already provides °C·h (heating degree hours).
+# Do NOT integrate again (would be °C·h² — dimension error).
+# Instead: utility_meter with cycle: daily accumulates °C·h per day.
+# The name "heute" (today) is only correct with utility_meter (daily reset at midnight).
+# INFO: Der template sensor liefert bereits °C·h (Heizgradstunden).
+# NICHT nochmal per integration integrieren (waere °C·h² — Dimensionsfehler).
+# Stattdessen: utility_meter mit cycle: daily zaehlt die °C·h pro Tag auf.
+# Der Name "heute" stimmt NUR mit utility_meter (daily reset um Mitternacht).
+utility_meter:
+  heizgradtage_heute:
+    name: "Heizgradtage heute"
+    source: sensor.heizgradstunden_aktuell  # DEPLOY: match template sensor
+    cycle: daily
+    # INFO: Summiert °C·h ueber den Tag → Tages-Heizgradwert

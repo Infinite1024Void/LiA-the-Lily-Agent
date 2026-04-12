@@ -1,0 +1,51 @@
+# INFO: LIA Muster — Muellabfuhr-Erinnerung
+# INFO: Domain: kalender
+# INFO: Level: L0
+# INFO: Community-Equivalent: Garbage Reminder (43k Views)
+# INFO: Pattern: Calendar event tomorrow → Notification am Vorabend
+# INFO: Prerequisite: calendar entity (lokal, Google, oder waste_collection_schedule)
+
+automation:
+  - id: lia_muellabfuhr_erinnerung
+    alias: "Muellabfuhr — Vorabend-Erinnerung"
+    description: "Erinnert am Vorabend welche Tonne raus muss"
+    mode: single
+    triggers:
+      - trigger: time
+        at: "18:00:00"  # DEPLOY: Erinnerungszeit
+    conditions: []
+    actions:
+      - variables:
+          tomorrow: "{{ (now() + timedelta(days=1)).strftime('%Y-%m-%d') }}"
+          # Check calendar events for tomorrow
+          # Kalender-Events fuer morgen pruefen
+          # DEPLOY: Claude passt an die verfuegbare Kalender-Integration an
+          # Option A: waste_collection_schedule HACS
+          # Option B: Lokaler HA-Kalender
+          # Option C: Google Calendar
+      - action: calendar.get_events
+        target:
+          entity_id: calendar.muellabfuhr  # DEPLOY: calendar entity
+        data:
+          start_date_time: "{{ tomorrow }}T00:00:00"
+          end_date_time: "{{ tomorrow }}T23:59:59"
+        response_variable: events
+      - condition: template
+        value_template: "{{ events['calendar.muellabfuhr'].events | length > 0 }}"
+        # DEPLOY: match calendar entity
+      - variables:
+          tonnen: >-
+            {% for event in events['calendar.muellabfuhr'].events %}
+              {{ event.summary }}{{ ', ' if not loop.last }}
+            {% endfor %}
+      - action: persistent_notification.create
+        data:
+          title: "🗑️ Morgen: Muellabfuhr"
+          message: "{{ tonnen }}"
+          notification_id: lia_muellabfuhr
+      # OPTIONAL: TTS
+      # - action: tts.speak
+      #   target:
+      #     entity_id: media_player.kueche
+      #   data:
+      #     message: "Morgen kommt die Muellabfuhr: {{ tonnen }}"

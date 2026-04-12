@@ -1,0 +1,253 @@
+# INFO: LIA Muster — Haus-Modus FSM (Basis fuer fast alles)
+# INFO: Domain: anwesenheit
+# INFO: Level: L1 (input_select State Machine)
+# INFO: Trend: Community-Analyse #8 — Basis fuer Heizung, Licht, Alarm
+# INFO: Pattern: Person-Tracking + Tageszeit → House Mode → andere FSMs reagieren
+# INFO: Prerequisite: person entities, input_boolean
+#
+# THE central building block: house mode controls all other automations.
+# DER zentrale Baustein: Haus-Modus steuert alle anderen Automationen.
+# Other FSMs (heating, light, alarm) react to the house mode
+# Andere FSMs (Heizung, Licht, Alarm) reagieren auf den Haus-Modus
+# instead of implementing their own presence logic → DRY.
+# statt eigene Presence-Logik zu implementieren → DRY.
+#
+# States: HOME, AWAY, SLEEP, VACATION, GUEST
+# Other automations use this state as a condition.
+# Andere Automationen nutzen diesen State als Condition.
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_select:
+  lia_house_mode:
+    name: "Haus-Modus"
+    options:
+      - home       # Safe State — mindestens 1 Person da, wach
+      - away       # Niemand zu Hause
+      - sleep      # Zu Hause, Nachtmodus
+      - vacation   # Laengere Abwesenheit (Urlaubssimulation aktiv)
+      - guest      # Gaeste da (Presence-Tracking deaktiviert)
+    icon: mdi:home-account
+    # Kein initial: — AP-10
+
+input_boolean:
+  lia_vacation_mode:
+    name: "Urlaubsmodus"
+    icon: mdi:airplane
+
+  lia_guest_mode:
+    name: "Gaestemodus"
+    icon: mdi:account-group
+
+  lia_sleep_mode:
+    name: "Schlafmodus"
+    icon: mdi:sleep
+
+# ── Automation ───────────────────────────────────────────────────────
+timer:
+  lia_house_mode_startup:
+    duration: "00:00:30"  # DEPLOY: startup delay for entity init
+    restore: false
+
+automation:
+  - id: lia_house_mode_fsm
+    alias: "Haus — Modus-Automat"
+    description: "Zentraler Haus-Modus fuer alle Automationen"
+    mode: queued
+    max: 10
+    triggers:
+      # Person arrives/leaves
+      # Person kommt/geht
+      - trigger: state
+        entity_id:
+          - person.andy       # DEPLOY: alle Personen
+          # - person.partner
+        id: person_change
+        not_from: [unavailable, unknown]
+      # Manual mode toggles
+      # Manuelle Modus-Toggles
+      - trigger: state
+        entity_id: input_boolean.lia_vacation_mode
+        id: vacation_toggle
+        not_from: [unavailable, unknown]
+      - trigger: state
+        entity_id: input_boolean.lia_guest_mode
+        id: guest_toggle
+        not_from: [unavailable, unknown]
+      - trigger: state
+        entity_id: input_boolean.lia_sleep_mode
+        id: sleep_toggle
+        not_from: [unavailable, unknown]
+      # HA-Restart
+      - trigger: event
+        event_type: homeassistant_started
+        id: ha_restart
+    conditions: []
+    actions:
+      - variables:
+          current: "{{ states('input_select.lia_house_mode') }}"
+          vacation_on: "{{ is_state('input_boolean.lia_vacation_mode', 'on') }}"
+          guest_on: "{{ is_state('input_boolean.lia_guest_mode', 'on') }}"
+          sleep_on: "{{ is_state('input_boolean.lia_sleep_mode', 'on') }}"
+          # DEPLOY: Explicit person list — ONLY these are evaluated
+          # DEPLOY: Explizite Personen-Liste — NUR diese werden ausgewertet
+          tracked_persons:
+            - person.andy
+            # - person.partner  # DEPLOY: weitere Personen ergaenzen
+          anyone_home: >-
+            {% set ns = namespace(found=false) %}
+            {% for p in tracked_persons %}
+              {% if is_state(p, 'home') %}{% set ns.found = true %}{% endif %}
+            {% endfor %}
+            {{ ns.found }}
+      - choose:
+          # ═══════ HA-RESTART Reconciliation (FIRST position — otherwise dead code) ═══════
+          # ═══════ HA-RESTART Reconciliation (ERSTE Stelle — sonst toter Code) ═══════
+          - conditions:
+              - condition: trigger
+                id: ha_restart
+            sequence:
+              - action: timer.start
+                target:
+                  entity_id: timer.lia_house_mode_startup
+              - wait_for_trigger:
+                  - trigger: state
+                    entity_id: timer.lia_house_mode_startup
+                    from: active
+                    to: idle
+                timeout: "00:01:00"
+                continue_on_timeout: true
+              - variables:
+                  # DEPLOY: same person list as above
+                  # DEPLOY: gleiche Personen-Liste wie oben
+                  r_tracked:
+                    - person.andy
+                    # - person.partner
+                  r_vacation: "{{ is_state('input_boolean.lia_vacation_mode', 'on') }}"
+                  r_guest: "{{ is_state('input_boolean.lia_guest_mode', 'on') }}"
+                  r_sleep: "{{ is_state('input_boolean.lia_sleep_mode', 'on') }}"
+                  r_home: >-
+                    {% set ns = namespace(found=false) %}
+                    {% for p in r_tracked %}
+                      {% if is_state(p, 'home') %}{% set ns.found = true %}{% endif %}
+                    {% endfor %}
+                    {{ ns.found }}
+                  # Guard: check if person states are initialized (not unknown)
+                  # Guard: pruefen ob Person-States initialisiert (nicht unknown)
+                  r_persons_ready: >-
+                    {% set ns = namespace(ready=true) %}
+                    {% for p in r_tracked %}
+                      {% if states(p) in ['unknown', 'unavailable'] %}{% set ns.ready = false %}{% endif %}
+                    {% endfor %}
+                    {{ ns.ready }}
+              - condition: template
+                value_template: "{{ r_persons_ready }}"
+              - variables:
+                  r_target: >-
+                    {% if r_vacation %}vacation
+                    {% elif r_guest %}guest
+                    {% elif r_sleep and r_home %}sleep
+                    {% elif not r_home %}away
+                    {% else %}home{% endif %}
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_house_mode
+                data:
+                  option: "{{ r_target }}"
+
+          # ═══════ VACATION (highest priority on manual toggle) ═══════
+          # ═══════ VACATION (hoechste Prio bei manuellem Toggle) ═══════
+          - conditions:
+              - condition: template
+                value_template: "{{ vacation_on }}"
+            sequence:
+              - condition: template
+                value_template: "{{ current != 'vacation' }}"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_house_mode
+                data:
+                  option: vacation
+
+          # ═══════ GUEST ═══════
+          - conditions:
+              - condition: template
+                value_template: "{{ guest_on and not vacation_on }}"
+            sequence:
+              - condition: template
+                value_template: "{{ current != 'guest' }}"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_house_mode
+                data:
+                  option: guest
+
+          # ═══════ SLEEP ═══════
+          - conditions:
+              - condition: template
+                value_template: "{{ sleep_on and anyone_home and not vacation_on and not guest_on }}"
+            sequence:
+              - condition: template
+                value_template: "{{ current != 'sleep' }}"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_house_mode
+                data:
+                  option: sleep
+
+          # ═══════ AWAY (nobody home) ═══════
+          # ═══════ AWAY (niemand da) ═══════
+          - conditions:
+              - condition: template
+                value_template: "{{ not anyone_home and not vacation_on and not guest_on }}"
+            sequence:
+              - condition: template
+                value_template: "{{ current != 'away' }}"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_house_mode
+                data:
+                  option: away
+
+          # ═══════ HOME (Default: someone home, awake) ═══════
+          # ═══════ HOME (Default: jemand da, wach) ═══════
+          - conditions:
+              - condition: template
+                value_template: "{{ anyone_home and not sleep_on and not vacation_on and not guest_on }}"
+            sequence:
+              - condition: template
+                value_template: "{{ current != 'home' }}"
+              - action: input_select.select_option
+                target:
+                  entity_id: input_select.lia_house_mode
+                data:
+                  option: home
+
+          # ═══════ (HA-RESTART was moved to first position) ═══════
+          # ═══════ (HA-RESTART wurde an erste Stelle verschoben) ═══════
+
+  # ── Sleep mode auto-off in the morning ─────────────────────────────
+  # ── Sleep-Mode Auto-Off am Morgen ──────────────────────────────────
+  - id: lia_house_mode_sleep_auto_off
+    alias: "Haus — Schlafmodus Auto-Off"
+    description: "Schaltet Schlafmodus aus wenn Bewegung am Morgen"
+    mode: queued
+    max: 1
+    triggers:
+      # DEPLOY: Bewegungssensor im Flur/Kueche (erster Raum am Morgen)
+      - trigger: state
+        entity_id: binary_sensor.flur_bewegung  # DEPLOY
+        to: "on"
+        not_from: [unavailable, unknown]
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_sleep_mode
+        state: "on"
+      # Only in the morning (not nighttime bathroom trips)
+      # Nur morgens (nicht nachts aufs Klo)
+      - condition: time
+        after: "05:30:00"  # DEPLOY: frueheste Aufwachzeit
+        before: "10:00:00"
+    actions:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.lia_sleep_mode

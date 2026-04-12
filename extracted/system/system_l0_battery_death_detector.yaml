@@ -1,0 +1,183 @@
+# INFO: LIA Muster — Battery Death Detector
+# INFO: Domain: system
+# INFO: Level: L0 (stateless)
+# INFO: FSM-Standard: v1.1 (AP-27 Degraded, AP-29 Sensor-Redundanz)
+# INFO: Pattern: Batterie < Schwelle → Warnung. Sensor offline → Batterie vermutlich leer.
+# INFO: Prerequisite: sensor.battery entities, binary_sensor/sensor entities
+#
+# Distinguishes three scenarios:
+# Unterscheidet drei Szenarien:
+#   1. Battery reports low level (< 15%) → early warning to replace
+#   1. Batterie meldet niedrigen Stand (< 15%) → Vorwarnung zum Wechseln
+#   2. Battery reports critical (< 5%) → urgent warning
+#   2. Batterie meldet kritisch (< 5%) → dringende Warnung
+#   3. Sensor offline + last known battery was low → "battery dead"
+#   3. Sensor offline + letzte bekannte Batterie war niedrig → "Batterie leer"
+#
+# Why #3 matters:
+# Warum #3 wichtig:
+#   Many Zigbee devices only report battery level every few hours.
+#   Viele Zigbee-Geraete melden den Batteriestand nur alle paar Stunden.
+#   If the device suddenly goes offline and the last battery level
+#   Wenn das Geraet ploetzlich offline geht und der letzte Batteriestand
+#   was below 20% → high probability the battery is dead.
+#   unter 20% war → hohe Wahrscheinlichkeit dass die Batterie leer ist.
+
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  # ═══════ Battery low (< 15%) — Early warning ═══════
+  # ═══════ Batterie niedrig (< 15%) — Vorwarnung ═══════
+  - id: lia_battery_low_warning
+    alias: "LIA — Batterie niedrig"
+    description: "Vorwarnung wenn Geraete-Batterie unter 15% faellt"
+    mode: parallel
+    max: 20
+    triggers:
+      - trigger: numeric_state
+        entity_id:
+          - sensor.haustuer_battery
+          - sensor.wohnzimmer_fenster_battery
+          - sensor.wohnzimmer_motion_battery
+          - sensor.bad_fenster_battery
+          # DEPLOY: Claude fuellt ALLE battery entities aus lia battery
+        below: 15  # DEPLOY: battery low threshold
+    conditions: []
+    actions:
+      - action: persistent_notification.create
+        data:
+          title: "🔋 Batterie niedrig: {{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }}"
+          message: >-
+            {{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }}:
+            Batterie bei {{ trigger.to_state.state }}%.
+
+            Batterie in den naechsten Tagen wechseln.
+            Typ: {{ state_attr(trigger.entity_id, 'battery_type') | default('unbekannt') }}
+          notification_id: "lia_battery_low_{{ trigger.entity_id | replace('.', '_') }}"
+
+  # ═══════ Battery critical (< 5%) — Urgent ═══════
+  # ═══════ Batterie kritisch (< 5%) — Dringend ═══════
+  - id: lia_battery_critical
+    alias: "LIA — Batterie kritisch"
+    description: "Dringende Warnung bei Batterie unter 5%"
+    mode: parallel
+    max: 20
+    triggers:
+      - trigger: numeric_state
+        entity_id:
+          - sensor.haustuer_battery
+          - sensor.wohnzimmer_fenster_battery
+          - sensor.wohnzimmer_motion_battery
+          - sensor.bad_fenster_battery
+          # DEPLOY: same list as above
+        below: 5  # DEPLOY: battery critical threshold
+    conditions: []
+    actions:
+      - action: persistent_notification.create
+        data:
+          title: "🪫 BATTERIE KRITISCH: {{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }}"
+          message: >-
+            {{ trigger.to_state.attributes.friendly_name | default(trigger.entity_id) }}:
+            Batterie bei {{ trigger.to_state.state }}%!
+
+            JETZT wechseln — Geraet kann jederzeit ausfallen.
+            Betroffene Automationen laufen dann im Degraded-Modus.
+          notification_id: "lia_battery_critical_{{ trigger.entity_id | replace('.', '_') }}"
+      # OPTIONAL: Mobile Push
+      # - action: notify.mobile_app_andy  # DEPLOY
+      #   data:
+      #     title: "🪫 Batterie kritisch"
+      #     message: >-
+      #       {{ trigger.to_state.attributes.friendly_name }}: {{ trigger.to_state.state }}%
+      #       — Jetzt wechseln!
+      #     data:
+      #       priority: high
+
+  # ═══════ Battery death: Sensor offline + last battery was low ═══════
+  # ═══════ Batterie-Tod: Sensor offline + letzte Batterie niedrig ═══════
+  - id: lia_battery_probable_death
+    alias: "LIA — Batterie vermutlich leer"
+    description: "Sensor offline + letzte bekannte Batterie < 20% → Batterie leer"
+    mode: parallel
+    max: 20
+    triggers:
+      # Trigger on main sensors (not battery entity directly)
+      # Trigger auf die Hauptsensoren (nicht Battery-Entity direkt)
+      - trigger: state
+        entity_id:
+          - binary_sensor.haustuer
+          - binary_sensor.wohnzimmer_fenster
+          - binary_sensor.wohnzimmer_motion
+          - binary_sensor.bad_fenster
+          # DEPLOY: Claude fuellt die Hauptsensoren ein
+        to: unavailable
+        not_from:
+          - unavailable  # AP-03: nicht re-triggern wenn schon unavailable
+          - unknown
+        for: "00:15:00"  # DEPLOY: offline duration before probable-death (Zigbee-Rejoin < 5min)
+    conditions: []
+    actions:
+      - variables:
+          # Derive battery entity from the device
+          # Battery-Entity aus dem Geraet ableiten
+          # Convention: sensor.XXX → sensor.XXX_battery
+          # Konvention: sensor.XXX → sensor.XXX_battery
+          battery_entity: >-
+            {{ trigger.entity_id | replace('binary_sensor.', 'sensor.')
+               + '_battery' }}
+          battery_level: >-
+            {{ states(battery_entity) | float(100) }}
+          friendly_name: >-
+            {{ trigger.to_state.attributes.friendly_name
+               | default(trigger.entity_id) }}
+      # Only warn if last battery was < 20%
+      # Nur warnen wenn letzte Batterie < 20%
+      - condition: template
+        value_template: "{{ battery_level < 20 }}"
+      - action: persistent_notification.create
+        data:
+          title: "🪫 {{ friendly_name }}: Batterie vermutlich leer"
+          message: >-
+            {{ friendly_name }} ist seit 15+ Minuten offline.
+            Letzter bekannter Batterie-Stand: {{ battery_level }}%.
+
+            → Batterie ist sehr wahrscheinlich leer.
+
+            Bitte Batterie wechseln:
+            - Geraet: {{ trigger.entity_id }}
+            - Typ: {{ state_attr(battery_entity, 'battery_type') | default('Siehe Geraet') }}
+
+            Betroffene Automationen im Degraded-Modus:
+            - Fenster-/Tuer-Erkennung fuer diesen Sensor deaktiviert
+            - Heizungs-FSM nutzt Fallback (kein Window-Guard)
+          notification_id: "lia_battery_dead_{{ trigger.entity_id | replace('.', '_') }}"
+
+  # ═══════ Battery replaced: Sensor back online ═══════
+  # ═══════ Batterie gewechselt: Sensor zurueck ═══════
+  - id: lia_battery_replaced
+    alias: "LIA — Batterie gewechselt (Sensor zurueck)"
+    description: "Entwarnung wenn Sensor nach Batterietod zurueckkommt"
+    mode: parallel
+    max: 20
+    triggers:
+      - trigger: state
+        entity_id:
+          - binary_sensor.haustuer
+          - binary_sensor.wohnzimmer_fenster
+          - binary_sensor.wohnzimmer_motion
+          - binary_sensor.bad_fenster
+          # DEPLOY: same list
+        from: unavailable
+        not_from: []
+    conditions: []
+    actions:
+      # Dismiss all battery-related notifications for this sensor
+      # Dismiss alle Battery-bezogenen Notifications fuer diesen Sensor
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "lia_battery_dead_{{ trigger.entity_id | replace('.', '_') }}"
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "lia_battery_critical_{{ trigger.entity_id | replace('.', '_') | replace('binary_sensor', 'sensor') }}"
+      - action: persistent_notification.dismiss
+        data:
+          notification_id: "lia_battery_low_{{ trigger.entity_id | replace('.', '_') | replace('binary_sensor', 'sensor') }}"

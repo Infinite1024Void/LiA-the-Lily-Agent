@@ -1,0 +1,80 @@
+# l0_window_heating_control.yaml
+# L0 — Fenster offen → Heizung AUS / Fenster zu → Heizung AN
+# Ersetzt Better Thermostat / "Window open climate off" Blueprint
+# Kein Snapshot/Restore — explizite Temperaturen statt dessen
+#
+# ANPASSEN:
+#   XX    → Raumkuerzel (04, 06 ...)
+#   RAUM  → Raumname (Bad, Kueche ...)
+#   <window_entity>   → binary_sensor Fensterkontakt (oder Gruppe)
+#   <climate_entity>  → climate Entity (Thermostat)
+#   temp_comfort      → Rueckkehr-Temperatur bei Fenster-zu (z.B. 21.0)
+#   delay_open_sec    → Sekunden bevor Heizung aus (Debounce, z.B. 60)
+#   delay_close_sec   → Sekunden bevor Heizung an (Debounce, z.B. 30)
+#
+# Typische Fensterkontakte:
+#   Aqara MCCGQ11LM, SONOFF SNZB-04(P), IKEA PARASOLL,
+#   HmIP-SWDO/SWDM, Shelly Door/Window, Tuya Zigbee Contact
+#
+# Entity-Naming Fensterkontakte:
+#   Z2M:     binary_sensor.DEVICE_contact (on=offen, off=geschlossen)
+#   ZHA:     binary_sensor.DEVICE_opening
+#   HmIP:    binary_sensor.DEVICE_state
+#   Shelly:  binary_sensor.DEVICE
+#
+# Kombinierbar mit l0_heating_schedule.yaml im selben Raum.
+# Fenster-offen hat Vorrang — bei Fenster-zu wird temp_comfort gesetzt.
+# Der naechste Schedule-Trigger korrigiert dann auf den richtigen Wert.
+#
+# Fuer Notification zusaetzlich: l0_window_heating_alert.yaml
+# smarthomelily | GNU GPL v3
+
+# --- FENSTER AUF → Heizung AUS ---
+- id: "l0_XX_RAUM_window_open_heating_off"
+  alias: "XX RAUM Fenster AUF — Heizung aus"
+  description: "L0 Split AUS — Fenster offen fuer delay_open_sec → Heizung off"
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: <window_entity>
+      to: "on"
+      not_from:
+        - unavailable
+        - unknown
+      for:
+        seconds: delay_open_sec
+  conditions:
+    - condition: not
+      conditions:
+        - condition: state
+          entity_id: <climate_entity>
+          state: "off"
+  actions:
+    - action: climate.set_hvac_mode
+      target:
+        entity_id: <climate_entity>
+      data:
+        hvac_mode: "off"
+
+# --- FENSTER ZU → Heizung AN ---
+- id: "l0_XX_RAUM_window_close_heating_on"
+  alias: "XX RAUM Fenster ZU — Heizung an"
+  description: "L0 Split AN — Fenster zu fuer delay_close_sec → Heizung heat"
+  mode: single
+  triggers:
+    - trigger: state
+      entity_id: <window_entity>
+      to: "off"
+      not_from:
+        - unavailable
+        - unknown
+      for:
+        seconds: delay_close_sec
+  conditions: []
+  actions:
+    - action: climate.set_temperature
+      target:
+        entity_id: <climate_entity>
+      data:
+        temperature: temp_comfort
+        hvac_mode: heat

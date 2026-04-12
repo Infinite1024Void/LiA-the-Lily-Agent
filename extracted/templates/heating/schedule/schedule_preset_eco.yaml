@@ -1,0 +1,75 @@
+# templates/heating/schedule/schedule_preset_eco.yaml
+# lily-agent · HmIP Schedule Preset: Eco
+#
+# Profil:   Eco — energiesparend, nur kurze Komfortfenster
+# Basis:    16°C (Dauerbetrieb Spartemperatur)
+# Morgens:  20°C  06:30–08:00
+# Abends:   20°C  17:30–22:00
+# Wochenende: 20°C 08:00–22:00
+#
+# Verwendung:
+#   lia hmip heating apply climate.ENTITY --file schedule_preset_eco.yaml
+
+MONDAY:
+  base_temperature: 16.0
+  periods:
+    - starttime: "06:30"
+      endtime: "08:00"
+      temperature: 20.0
+    - starttime: "17:30"
+      endtime: "22:00"
+      temperature: 20.0
+
+TUESDAY:
+  base_temperature: 16.0
+  periods:
+    - starttime: "06:30"
+      endtime: "08:00"
+      temperature: 20.0
+    - starttime: "17:30"
+      endtime: "22:00"
+      temperature: 20.0
+
+WEDNESDAY:
+  base_temperature: 16.0
+  periods:
+    - starttime: "06:30"
+      endtime: "08:00"
+      temperature: 20.0
+    - starttime: "17:30"
+      endtime: "22:00"
+      temperature: 20.0
+
+THURSDAY:
+  base_temperature: 16.0
+  periods:
+    - starttime: "06:30"
+      endtime: "08:00"
+      temperature: 20.0
+    - starttime: "17:30"
+      endtime: "22:00"
+      temperature: 20.0
+
+FRIDAY:
+  base_temperature: 16.0
+  periods:
+    - starttime: "06:30"
+      endtime: "08:00"
+      temperature: 20.0
+    - starttime: "17:30"
+      endtime: "22:30"
+      temperature: 20.0
+
+SATURDAY:
+  base_temperature: 16.0
+  periods:
+    - starttime: "08:00"
+      endtime: "22:00"
+      temperature: 20.0
+
+SUNDAY:
+  base_temperature: 16.0
+  periods:
+    - starttime: "08:00"
+      endtime: "22:00"
+      temperature: 20.0

@@ -1,0 +1,27 @@
+# Helper — Gleitender Mittelwert (Statistics Platform)
+# lily-agent
+#
+# Glättet schwankende Sensorwerte über ein konfigurierbares Zeitfenster.
+# Ideal für Helligkeits-, Temperatur- und Leistungssensoren.
+#
+# Platzhalter:
+#   <source_sensor>    — sensor.aussentemperatur
+#   <n>             — "Aussentemperatur Mittelwert"
+#   <unique_id>        — aussentemperatur_average
+#   <sampling_size>    — Anzahl Samples (typisch: 20)
+#   <max_age>          — Max. Alter der Samples (typisch: "01:00:00")
+#
+# Hinweise:
+#   - sensor platform: statistics ist HA-native (kein HACS nötig)
+#   - Für Beschattung: max_age: "00:15:00", sampling_size: 10
+#   - Für Temperatur: max_age: "01:00:00", sampling_size: 20
+
+sensor:
+  - platform: statistics
+    name: "<n>"
+    unique_id: <unique_id>
+    entity_id: <source_sensor>
+    state_characteristic: mean
+    sampling_size: <sampling_size>
+    max_age:
+      hours: 1

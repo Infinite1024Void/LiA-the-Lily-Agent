@@ -1,0 +1,191 @@
+# INFO: LIA Muster — External Override Handler
+# INFO: Domain: helper
+# INFO: Level: Helper (Cross-Cutting Pattern)
+# INFO: FSM-Standard: v1.1 (AP-28 External Input, Abschnitt 3)
+# INFO: Pattern: App/Voice/Physical ändert State → Override-Timer → zurück zum Schedule
+# INFO: Prerequisite: climate/light/cover entity, input_select (FSM state)
+#
+# Detects when a user (app, Alexa, Google Home, physical button)
+# changes a setting controlled by an FSM.
+#
+# Prevents the #1 community problem:
+#   "I set 23°C via app, but the automation resets it after 5min"
+#
+# Solution: Override timer. Manual change is respected for X hours,
+# then the FSM returns to normal operation.
+#
+# IMPORTANT: context.user_id detects app/voice changes.
+#   user_id is not none → human changed it
+#   user_id is none → automation changed it (ignore)
+# Erkennt wenn ein User (App, Alexa, Google Home, physischer Taster)
+# eine Einstellung aendert die von einer FSM gesteuert wird.
+#
+# Verhindert das #1 Community-Problem:
+#   "Ich stelle per App 23°C ein, aber die Automation setzt es nach 5min zurueck"
+#
+# Loesung: Override-Timer. Manuelle Aenderung wird respektiert fuer X Stunden,
+# dann geht die FSM zurueck zum normalen Betrieb.
+#
+# WICHTIG: context.user_id erkennt App/Voice-Aenderungen.
+#   user_id is not none → Mensch hat geaendert
+#   user_id is none → Automation hat geaendert (ignorieren)
+
+# ── Helpers ──────────────────────────────────────────────────────────
+# ── Helfer ───────────────────────────────────────────────────────────
+input_boolean:
+  lia_XX_RAUM_manual_override:  # DEPLOY: lia_XX_RAUM_manual_override
+    name: "XX_RAUM Manueller Override"  # DEPLOY: room name
+    icon: mdi:hand-back-right
+
+timer:
+  lia_XX_RAUM_override_timer:  # DEPLOY: lia_XX_RAUM_override_timer
+    name: "XX_RAUM Override-Timer"  # DEPLOY: room name
+    duration: "02:00:00"  # DEPLOY: override duration (2h default)
+    restore: true
+
+# ── Automations ──────────────────────────────────────────────────────
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  # ═══════ Detect external change (heating) ══════════
+  # ═══════ Externe Aenderung erkennen (Heizung) ═══════
+  - id: lia_XX_RAUM_external_override_detect  # DEPLOY
+    alias: "XX_RAUM — Manuelle Aenderung erkennen"  # DEPLOY: room name
+    description: >-
+      Erkennt wenn User per App/Voice/Taster die Temperatur aendert
+      und aktiviert Override-Modus fuer 2h.
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: climate.XX_RAUM_thermostat  # DEPLOY: climate entity
+        attribute: temperature
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      # ONLY when NOT changed by our FSM
+      # CG fix: context.user_id alone not reliable (physical
+      # inputs and some integrations come with user_id=None).
+      # Solution: FSM sets lia_XX_RAUM_fsm_writing before each action.
+      # NUR wenn NICHT von unserer FSM geaendert
+      # CG-Fix: context.user_id allein nicht zuverlaessig (physische
+      # Eingriffe und manche Integrationen kommen mit user_id=None).
+      # Loesung: FSM setzt lia_XX_RAUM_fsm_writing vor jeder Aktion.
+      - condition: state
+        entity_id: input_boolean.lia_XX_RAUM_fsm_writing  # DEPLOY
+        state: "off"
+      # Override not already active (avoids timer reset on every touch)
+      # Override nicht schon aktiv (vermeidet Timer-Reset bei jedem Griff)
+      # OPTIONAL: Entfernen wenn Timer bei jeder Aenderung neu starten soll
+      # - condition: state
+      #   entity_id: input_boolean.lia_XX_RAUM_manual_override
+      #   state: "off"
+    actions:
+      # Activate override
+      # Override aktivieren
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.lia_XX_RAUM_manual_override  # DEPLOY
+      # Start timer (return to schedule after expiry)
+      # Timer starten (zurueck zum Schedule nach Ablauf)
+      - action: timer.cancel
+        target:
+          entity_id: timer.lia_XX_RAUM_override_timer  # DEPLOY
+      - action: timer.start
+        target:
+          entity_id: timer.lia_XX_RAUM_override_timer  # DEPLOY
+      # OPTIONAL: Notification
+      # - action: persistent_notification.create
+      #   data:
+      #     title: "XX_RAUM: Manueller Modus"
+      #     message: >-
+      #       Temperatur manuell auf {{ trigger.to_state.attributes.temperature }}°C gesetzt.
+      #       Zurueck zum Schedule in 2 Stunden.
+      #     notification_id: lia_override_XX_RAUM
+
+  # ═══════ Override timer expired → return to schedule ════════
+  # ═══════ Override-Timer abgelaufen → zurueck zum Schedule ═══════
+  - id: lia_XX_RAUM_override_expired  # DEPLOY
+    alias: "XX_RAUM — Override abgelaufen"  # DEPLOY: room name
+    description: "Override-Zeit vorbei — zurueck zum normalen Betrieb"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: timer.lia_XX_RAUM_override_timer  # DEPLOY
+        from: active
+        to: idle
+    conditions:
+      - condition: state
+        entity_id: input_boolean.lia_XX_RAUM_manual_override  # DEPLOY
+        state: "on"
+    actions:
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.lia_XX_RAUM_manual_override  # DEPLOY
+      # Trigger FSM reconciliation (re-evaluates current state)
+      # The FSM automation must react to manual_override change
+      # and restore the correct state.
+      # FSM Reconciliation triggern (re-evaluiert aktuellen State)
+      # Die FSM-Automation muss auf Aenderung von manual_override reagieren
+      # und den korrekten State wiederherstellen.
+      # OPTIONAL: Notification
+      # - action: persistent_notification.create
+      #   data:
+      #     title: "XX_RAUM: Automatik wiederhergestellt"
+      #     message: "Override-Zeit abgelaufen. Schedule ist wieder aktiv."
+      #     notification_id: lia_override_XX_RAUM
+
+  # ═══════ FSM Override Guard (embed in every FSM) ════════
+  # ═══════ FSM Override-Guard (in jeder FSM einbauen) ═══════
+  # INFO: This snippet must be embedded in EVERY FSM
+  # that supports external override.
+  # INFO: Dieses Snippet muss in JEDE FSM eingebaut werden
+  # die External Override unterstuetzt.
+  #
+  # In der FSM-Automation als erste Condition:
+  #
+  #   conditions:
+  #     - condition: state
+  #       entity_id: input_boolean.lia_XX_RAUM_manual_override
+  #       state: "off"
+  #     # ... weitere Conditions
+  #
+  # Wenn Override aktiv → FSM macht NICHTS (User hat Kontrolle).
+  # Wenn Override inaktiv → FSM steuert normal.
+
+  # ═══════ External change: Light (analogous) ════════
+  # ═══════ Externe Aenderung: Licht (analog) ═══════
+  - id: lia_XX_RAUM_light_override_detect  # DEPLOY
+    alias: "XX_RAUM — Licht manuelle Aenderung"  # DEPLOY: room name
+    description: "Erkennt manuelles Licht-Schalten (App/Voice/Taster)"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: light.XX_RAUM  # DEPLOY: light entity
+        not_from:
+          - unavailable
+          - unknown
+    conditions:
+      # Only human changes
+      # Nur menschliche Aenderung
+      - condition: template
+        value_template: "{{ trigger.to_state.context.user_id is not none }}"
+      # Only when FSM active (not during initial setup)
+      # Nur wenn FSM aktiv (nicht bei initialem Setup)
+      - condition: template
+        value_template: >-
+          {{ states('input_select.fsm_XX_RAUM_motion_state') is defined
+             and states('input_select.fsm_XX_RAUM_motion_state')
+                not in ['unavailable', 'unknown'] }}
+          {# DEPLOY: FSM state entity #}
+    actions:
+      - action: input_boolean.turn_on
+        target:
+          entity_id: input_boolean.lia_XX_RAUM_manual_override  # DEPLOY
+      - action: timer.cancel
+        target:
+          entity_id: timer.lia_XX_RAUM_override_timer  # DEPLOY
+      - action: timer.start
+        target:
+          entity_id: timer.lia_XX_RAUM_override_timer  # DEPLOY
+        data:
+          duration: "01:00:00"  # DEPLOY: Licht-Override kuerzer (1h)

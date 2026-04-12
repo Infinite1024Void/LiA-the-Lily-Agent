@@ -1,0 +1,258 @@
+# INFO: LIA Muster — FBH A/B-Test: Absenkung vs. Konstant
+# INFO: Domain: heizung
+# INFO: Level: L0
+# INFO: Pattern: 2 Wochen Experiment → Datenbasierte Entscheidung
+# INFO: Prerequisite: climate entity, sensor.energy (Heizung)
+# INFO: Community: Konsens "Absenkung bei WP+FBH = NEIN" — aber BEWEISEN statt GLAUBEN
+#
+# Week A: Night setback (18°C at night, comfort during day)
+# Woche A: Nachtabsenkung (18°C nachts, Komfort tags)
+# Week B: Constant (average, e.g. 20.5°C)
+# Woche B: Konstant (Mittelwert, z.B. 20.5°C)
+# Result: kWh comparison + comfort evaluation
+# Ergebnis: kWh-Vergleich + Komfort-Bewertung
+#
+# Physics reference (Gemini-calculated):
+# Physik-Referenz (Gemini-berechnet):
+#   50m² screed (6cm) heating by 3°C = 4.84 kWh
+#   50m² Estrich (6cm) um 3°C erwaermen = 4.84 kWh
+#   HP at 35°C flow: COP 3.96 → at 45°C flow: COP 3.18
+#   WP bei 35°C Vorlauf: COP 3.96 → bei 45°C Vorlauf: COP 3.18
+#   HP heat-up rate: 0.1-0.2°C/h (15-30h for 3°C!)
+#   Aufheizrate WP: 0.1-0.2°C/h (15-30h fuer 3°C!)
+
+# ── Helpers ──────────────────────────────────────────────────────────
+input_boolean:
+  lia_fbh_experiment_active:
+    name: "FBH-Experiment aktiv"
+    icon: mdi:flask
+
+input_select:
+  lia_fbh_experiment_phase:
+    name: "FBH-Experiment Phase"
+    options:
+      - inactive
+      - week_a_setback    # Week A: Night setback / Woche A: Nachtabsenkung
+      - week_b_constant   # Week B: Constant / Woche B: Konstant
+      - completed
+    icon: mdi:ab-testing
+    # No initial: — AP-10
+    # Kein initial: — AP-10
+
+input_number:
+  lia_fbh_temp_comfort:  # DEPLOY
+    name: "FBH Komfort-Temperatur"
+    min: 18
+    max: 25
+    step: 0.5
+    unit_of_measurement: "°C"
+    # No initial: — AP-10. Default via HA UI: 21°C
+    # Kein initial: — AP-10. Default via HA UI: 21°C
+
+  lia_fbh_temp_setback:  # DEPLOY
+    name: "FBH Absenkung-Temperatur"
+    min: 15
+    max: 20
+    step: 0.5
+    unit_of_measurement: "°C"
+    # No initial: — AP-10. Default via HA UI: 18°C
+    # Kein initial: — AP-10. Default via HA UI: 18°C
+
+  lia_fbh_temp_constant:  # DEPLOY
+    name: "FBH Konstant-Temperatur"
+    min: 18
+    max: 23
+    step: 0.5
+    unit_of_measurement: "°C"
+    # No initial: — AP-10. Default via HA UI: 20.5°C
+    # Kein initial: — AP-10. Default via HA UI: 20.5°C
+
+# ── Utility Meter (energy consumption per week) ─────────────────────
+# ── Utility Meter (Energieverbrauch pro Woche) ───────────────────────
+# INFO: Requires an energy sensor measuring heating consumption.
+# INFO: Braucht einen Energie-Sensor der den Heizungsverbrauch misst.
+# For HP: HP power consumption. For gas: gas meter.
+# Bei WP: Stromverbrauch der WP. Bei Gas: Gas-Zaehler.
+utility_meter:
+  lia_fbh_energy_weekly:
+    source: sensor.heizung_energy  # DEPLOY: Energie-Sensor (kWh)
+    name: "FBH Experiment Wochenverbrauch"
+    cycle: weekly
+
+# ── Automations ──────────────────────────────────────────────────────
+# ── Automationen ─────────────────────────────────────────────────────
+automation:
+  # ── Start experiment ──────────────────────────────────────────────
+  # ── Experiment starten ─────────────────────────────────────────────
+  - id: lia_fbh_experiment_start
+    alias: "FBH Experiment — Start Woche A"
+    description: "Startet das A/B-Experiment mit Woche A (Absenkung)"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_boolean.lia_fbh_experiment_active
+        to: "on"
+        not_from: [unavailable, unknown]
+    conditions: []
+    actions:
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.lia_fbh_experiment_phase
+        data:
+          option: week_a_setback
+      - action: utility_meter.calibrate
+        target:
+          entity_id: sensor.lia_fbh_energy_weekly
+        data:
+          value: 0
+      - action: persistent_notification.create
+        data:
+          title: "🔬 FBH-Experiment gestartet"
+          message: >-
+            Woche A: Nachtabsenkung auf {{ states('input_number.lia_fbh_temp_setback') }}°C.
+            Tagestemperatur: {{ states('input_number.lia_fbh_temp_comfort') }}°C.
+            In 7 Tagen wechselt automatisch zu Woche B (Konstant).
+          notification_id: lia_fbh_experiment
+
+  # ── Week A → Week B (after 7 days) ─────────────────────────────────
+  # ── Woche A → Woche B (nach 7 Tagen) ──────────────────────────────
+  - id: lia_fbh_experiment_switch
+    alias: "FBH Experiment — Wechsel zu Woche B"
+    description: "Wechselt nach 7 Tagen von Absenkung zu Konstant"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_select.lia_fbh_experiment_phase
+        to: week_a_setback
+        not_from: [unavailable, unknown]
+        for:
+          days: 7
+    conditions: []
+    actions:
+      # Save week A consumption
+      # Woche A Verbrauch speichern
+      - variables:
+          week_a_kwh: "{{ states('sensor.lia_fbh_energy_weekly') | float(0) | round(1) }}"
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.lia_fbh_experiment_phase
+        data:
+          option: week_b_constant
+      - action: utility_meter.calibrate
+        target:
+          entity_id: sensor.lia_fbh_energy_weekly
+        data:
+          value: 0
+      - action: persistent_notification.create
+        data:
+          title: "🔬 FBH-Experiment: Woche B"
+          message: >-
+            Woche A (Absenkung) fertig: {{ week_a_kwh }} kWh.
+            Woche B: Konstant {{ states('input_number.lia_fbh_temp_constant') }}°C.
+            In 7 Tagen: Ergebnis-Auswertung.
+          notification_id: lia_fbh_experiment
+
+  # ── Week B complete → Evaluation ──────────────────────────────────
+  # ── Woche B fertig → Auswertung ───────────────────────────────────
+  - id: lia_fbh_experiment_result
+    alias: "FBH Experiment — Ergebnis"
+    description: "Wertet nach 14 Tagen das Experiment aus"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_select.lia_fbh_experiment_phase
+        to: week_b_constant
+        not_from: [unavailable, unknown]
+        for:
+          days: 7
+    conditions: []
+    actions:
+      - variables:
+          week_b_kwh: "{{ states('sensor.lia_fbh_energy_weekly') | float(0) | round(1) }}"
+          # INFO: week_a_kwh would need to come from notification or a helper
+          # INFO: week_a_kwh muesste aus der Notification oder einem Helper kommen
+          # For the prototype: user reads both values from the notification
+          # Fuer den Prototyp: Nutzer liest beide Werte aus der Notification
+      - action: input_select.select_option
+        target:
+          entity_id: input_select.lia_fbh_experiment_phase
+        data:
+          option: completed
+      - action: input_boolean.turn_off
+        target:
+          entity_id: input_boolean.lia_fbh_experiment_active
+      - action: persistent_notification.create
+        data:
+          title: "🔬 FBH-Experiment: ERGEBNIS"
+          message: >-
+            Woche B (Konstant) fertig: {{ week_b_kwh }} kWh.
+
+            Vergleiche mit dem Wert aus der Woche-A-Notification.
+            Wenn Woche A (Absenkung) MEHR verbraucht hat:
+            → Nachtabsenkung kostet dich Geld. Konstant fahren!
+
+            Wenn Woche A WENIGER verbraucht hat:
+            → Absenkung spart bei deinem Haus. Beibehalten!
+
+            Typisch bei WP + FBH: Konstant ist besser
+            (COP-Verlust beim Wiederaufheizen > Einsparung durch Absenkung).
+          notification_id: lia_fbh_experiment
+
+  # ── Night setback (only in week A) ─────────────────────────────────
+  # ── Nacht-Absenkung (nur in Woche A) ──────────────────────────────
+  - id: lia_fbh_experiment_night_setback
+    alias: "FBH Experiment — Nachtabsenkung"
+    description: "Setzt Temperatur nachts auf Absenkungswert (nur Woche A)"
+    mode: single
+    triggers:
+      - trigger: time
+        at: "22:00:00"  # DEPLOY: Beginn Nachtabsenkung
+    conditions:
+      - condition: state
+        entity_id: input_select.lia_fbh_experiment_phase
+        state: week_a_setback
+    actions:
+      - action: climate.set_temperature
+        target:
+          entity_id: climate.wohnzimmer  # DEPLOY: climate entity
+        data:
+          temperature: "{{ states('input_number.lia_fbh_temp_setback') | float(18) }}"
+
+  # ── Morning heat-up (only in week A) ───────────────────────────────
+  # ── Morgen-Aufheizen (nur in Woche A) ──────────────────────────────
+  - id: lia_fbh_experiment_morning_heat
+    alias: "FBH Experiment — Morgen-Aufheizen"
+    description: "Setzt Temperatur morgens auf Komfort (nur Woche A)"
+    mode: single
+    triggers:
+      - trigger: time
+        at: "05:00:00"  # DEPLOY: Beginn Aufheizen (FRUEH wegen FBH-Traegheit!)
+    conditions:
+      - condition: state
+        entity_id: input_select.lia_fbh_experiment_phase
+        state: week_a_setback
+    actions:
+      - action: climate.set_temperature
+        target:
+          entity_id: climate.wohnzimmer  # DEPLOY
+        data:
+          temperature: "{{ states('input_number.lia_fbh_temp_comfort') | float(21) }}"
+
+  # ── Constant temperature (only in week B) ──────────────────────────
+  # ── Konstant-Temperatur (nur in Woche B) ──────────────────────────
+  - id: lia_fbh_experiment_constant
+    alias: "FBH Experiment — Konstant"
+    description: "Haelt konstante Temperatur (nur Woche B)"
+    mode: single
+    triggers:
+      - trigger: state
+        entity_id: input_select.lia_fbh_experiment_phase
+        to: week_b_constant
+        not_from: [unavailable, unknown]
+    conditions: []
+    actions:
+      - action: climate.set_temperature
+        target:
+          entity_id: climate.wohnzimmer  # DEPLOY
+        data:
+          temperature: "{{ states('input_number.lia_fbh_temp_constant') | float(20.5) }}"
